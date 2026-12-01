@@ -23,7 +23,6 @@ export enum ActionMode {
 
 export enum AppView {
   SWITCHER = 'SWITCHER',
-  SHARE = 'SHARE',
   NOTIFICATIONS = 'NOTIFICATIONS',
   CHAT = 'CHAT',
   WALLET = 'WALLET',

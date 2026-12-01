@@ -18,9 +18,11 @@ interface WalletViewProps {
   settings: AppSettings;
   updateSettings: (s: Partial<AppSettings>) => void;
   onDataFetched?: (data: AccountStats) => void;
+  // HIVE on Hive's internal market, in HBD. Shown here since the header price ticker went.
+  internalPrice?: number | null;
 }
 
-export const WalletView: React.FC<WalletViewProps> = ({ settings, updateSettings, onDataFetched }) => {
+export const WalletView: React.FC<WalletViewProps> = ({ settings, updateSettings, onDataFetched, internalPrice }) => {
   const [prices, setPrices] = useState<{ hive: number; hbd: number } | null>(null);
   const [username, setUsername] = useState(settings.rcUser || '');
   const [stats, setStats] = useState<AccountStats | null>(null);
@@ -187,7 +189,7 @@ export const WalletView: React.FC<WalletViewProps> = ({ settings, updateSettings
     <div className="flex flex-col gap-4">
       <OnboardingBanner />
       {prices ? (
-        <div className="flex items-center justify-center gap-8 py-4 bg-white rounded-lg border border-slate-200 shadow-sm">
+        <div className="flex items-center justify-center gap-6 py-4 bg-white rounded-lg border border-slate-200 shadow-sm">
           <div className="flex flex-col items-center gap-1">
             <span className="text-xs font-bold text-red-600">HIVE</span>
             <span className="text-lg font-bold text-slate-700">${prices.hive.toFixed(3)}</span>
@@ -197,6 +199,15 @@ export const WalletView: React.FC<WalletViewProps> = ({ settings, updateSettings
             <span className="text-xs font-bold text-green-600">HBD</span>
             <span className="text-lg font-bold text-slate-700">${prices.hbd.toFixed(3)}</span>
           </div>
+          {internalPrice != null && (
+            <>
+              <div className="w-px h-8 bg-slate-200" />
+              <div className="flex flex-col items-center gap-1" title="HIVE price on Hive's internal market, in HBD">
+                <span className="text-xs font-bold text-blue-600">HIVE internal</span>
+                <span className="text-lg font-bold text-slate-700">{internalPrice.toFixed(3)} HBD</span>
+              </div>
+            </>
+          )}
         </div>
       ) : (
         <div className="flex items-center justify-center py-4 bg-white rounded-lg border border-slate-200 shadow-sm text-slate-400 text-xs">Loading market data...</div>

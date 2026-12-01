@@ -3,6 +3,7 @@ import { PanelRight, LogOut, LogIn, ThumbsUp, Zap, Settings } from 'lucide-react
 import { AccountStats, SavedAccount } from '../types';
 import { AccountSwitcherDropdown } from './AccountSwitcherDropdown';
 import { Tooltip } from './Tooltip';
+import { IS_TOOLBAR_POPUP } from '../utils/surface';
 
 declare const chrome: any;
 
@@ -130,14 +131,16 @@ export const Header: React.FC<HeaderProps> = ({ username, onLoginClick, onLogout
         >
           <Settings size={17} />
         </button>
-        <button
-          onClick={openSidePanel}
-          className={`${iconBtn} shrink-0 text-slate-400 hover:text-blue-600 hover:bg-slate-100`}
-          title="Open in Side Panel"
-          aria-label="Open in Side Panel"
-        >
-          <PanelRight size={17} />
-        </button>
+        {IS_TOOLBAR_POPUP && (
+          <button
+            onClick={openSidePanel}
+            className={`${iconBtn} shrink-0 text-slate-400 hover:text-blue-600 hover:bg-slate-100`}
+            title="Open in Side Panel"
+            aria-label="Open in Side Panel"
+          >
+            <PanelRight size={17} />
+          </button>
+        )}
       </div>
     </header>
   );

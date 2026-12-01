@@ -6,15 +6,15 @@ interface SettingsGroupProps {
   title: string;
   icon: React.ReactNode;
   defaultOpen?: boolean;
-  /** Open this group and scroll to it, e.g. when the header's "Log in" lands here. */
-  focus?: boolean;
+  /** Non-zero opens this group and scrolls to it; pass a new value to do it again. */
+  focus?: number;
   children: React.ReactNode;
 }
 
 /** One collapsible card in Settings. The body is hidden, not unmounted, when collapsed, so a
  *  half-typed custom frontend or node URL survives closing and reopening the group. */
-export const SettingsGroup: React.FC<SettingsGroupProps> = ({ id, title, icon, defaultOpen = false, focus = false, children }) => {
-  const [open, setOpen] = useState(defaultOpen || focus);
+export const SettingsGroup: React.FC<SettingsGroupProps> = ({ id, title, icon, defaultOpen = false, focus = 0, children }) => {
+  const [open, setOpen] = useState(defaultOpen || focus > 0);
   const ref = useRef<HTMLElement>(null);
 
   useEffect(() => {

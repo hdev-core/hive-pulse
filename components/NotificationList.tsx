@@ -205,6 +205,9 @@ export const NotificationList: React.FC<NotificationListProps> = ({ username, se
   const financeFetchedRef                           = useRef(false);
 
   const sentinelRef        = useRef<HTMLDivElement>(null);
+  /** Sentinel loads in a row that added no visible row. A sparse tab (Votes on a busy account)
+   *  keeps the sentinel on screen, and without a cap every page fetched another page. */
+  const sentinelStallRef   = useRef({ len: -1, stalls: 0 });
   const autoLoadCountRef   = useRef(0);
 
   const loadNotifications = useCallback(async (isInitial = true) => {
@@ -237,7 +240,7 @@ export const NotificationList: React.FC<NotificationListProps> = ({ username, se
   }, [username, lastId]);
 
   // Reset auto-load counter when filter tab changes
-  useEffect(() => { autoLoadCountRef.current = 0; }, [activeFilter]);
+  useEffect(() => { autoLoadCountRef.current = 0; sentinelStallRef.current = { len: -1, stalls: 0 }; }, [activeFilter]);
 
   // Auto-load more bridge pages when the active filter tab has no visible results
   useEffect(() => {
@@ -337,6 +340,14 @@ export const NotificationList: React.FC<NotificationListProps> = ({ username, se
     // would round-trip on every scroll and add nothing to the list.
     if (activeFilter === 'finance' || activeFilter === 'market') return;
     if (loading || loadingMore || !hasMore) return;
+    // After 10 pages that showed nothing new, stop and leave it to the "Load older" button.
+    const st = sentinelStallRef.current;
+    if (visible.length === st.len) {
+      if (st.stalls >= 10) return;
+      st.stalls++;
+    } else {
+      sentinelStallRef.current = { len: visible.length, stalls: 0 };
+    }
     loadNotifications(false);
   };
   // No dependency list on purpose: re-observing after every render makes the observer report
@@ -344,9 +355,11 @@ export const NotificationList: React.FC<NotificationListProps> = ({ username, se
   useEffect(() => {
     const el = sentinelRef.current;
     if (!el) return;
+    // The popup's scroller is the root so the margin prefetches; against the viewport the
+    // margin would be clipped away by that scroller and do nothing.
     const io = new IntersectionObserver(entries => {
       if (entries.some(e => e.isIntersecting)) loadMoreIfReady.current();
-    }, { rootMargin: '0px 0px 120px 0px' });
+    }, { root: el.closest('.overflow-y-auto'), rootMargin: '0px 0px 120px 0px' });
     io.observe(el);
     return () => io.disconnect();
   });

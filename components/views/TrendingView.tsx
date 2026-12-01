@@ -137,6 +137,7 @@ export const TrendingView: React.FC<TrendingViewProps> = ({ settings, allFronten
       {/* One control row: what to list, how to sort it, refresh. This used to be a title
           row, a Posts/Communities toggle and a row of four sort chips stacked up -- about
           a quarter of the popup before the first post. */}
+      <h2 className="sr-only">Hive Feed</h2>
       <div className="flex items-center gap-1.5">
         <div className="flex flex-1 bg-slate-100 rounded-lg p-0.5 gap-0.5" role="group" aria-label="Show">
           {(['posts', 'communities'] as Tab[]).map(t => (
@@ -179,7 +180,10 @@ export const TrendingView: React.FC<TrendingViewProps> = ({ settings, allFronten
 
       {/* For You context — personalized vs global */}
       {tab === 'posts' && sort === 'foryou' && (
-        <p className="text-[10px] text-violet-500 -mt-1.5 px-0.5 truncate">
+        <p
+          className="text-[10px] text-violet-500 -mt-1.5 px-0.5 truncate"
+          title={fypUser ? `Personalized for @${fypUser}, ranked by your interests and communities` : 'Global picks. Log in to personalize your feed'}
+        >
           {fypUser
             ? <>✨ Personalized for <span className="font-semibold">@{fypUser}</span> — ranked by your interests &amp; communities</>
             : <>✨ Global picks — <span className="font-semibold">log in</span> to personalize your feed</>}

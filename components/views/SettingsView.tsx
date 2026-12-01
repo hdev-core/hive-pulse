@@ -17,12 +17,12 @@ interface SettingsViewProps {
   isLoggingIn: boolean;
   loginError: string | null;
   allFrontends: FrontendConfig[]; // New prop
-  /** Open and scroll to this group on arrival (the header's "Log in" goes to chat). */
-  focusSection?: 'chat' | null;
+  /** Non-zero, and new on each request: open and scroll to the chat group (header "Log in"). */
+  focusChat?: number;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
-  settings, updateSettings, onLogin, onLogout, isLoggingIn, loginError, allFrontends, focusSection = null
+  settings, updateSettings, onLogin, onLogout, isLoggingIn, loginError, allFrontends, focusChat = 0
 }) => {
   const [orderedFrontends, setOrderedFrontends] = useState<FrontendConfig[]>([]);
   const dragItem = useRef<FrontendId | string | null>(null); // Updated type
@@ -685,7 +685,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
       </SettingsGroup>
 
-      <SettingsGroup id="chat" title="Ecency Chat" icon={<ShieldCheck size={18} className="text-blue-600" />} focus={focusSection === 'chat'}>
+      <SettingsGroup id="chat" title="Ecency Chat" icon={<ShieldCheck size={18} className="text-blue-600" />} focus={focusChat}>
          
          {!settings.ecencyAccessToken ? (
            <div className="space-y-4">

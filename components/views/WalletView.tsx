@@ -196,7 +196,7 @@ export const WalletView: React.FC<WalletViewProps> = ({ settings, updateSettings
     ] : []),
     ...(isOwnAccount && stats?.username ? [{ key: 'he' as const, label: 'Tokens' }] : []),
     { key: 'rc', label: 'RC' },
-    { key: 'history', label: 'History' },
+    ...(stats?.username ? [{ key: 'history' as const, label: 'History' }] : []),
     ...(prices ? [{ key: 'share' as const, label: 'Share' }] : []),
   ];
   const activeSection = sections.some(t => t.key === section) ? section : sections[0].key;
@@ -331,7 +331,7 @@ export const WalletView: React.FC<WalletViewProps> = ({ settings, updateSettings
                 onSuccess={handleActionSuccess}
                 refreshKey={refreshKey}
                 focusSignal={actionFocus?.target === 'he' ? { tab: actionFocus.heTab, symbol: actionFocus.heSymbol, nonce: actionFocus.nonce } : undefined}
-                emptyText="No Hive-Engine tokens on this account."
+                emptyText="No Hive-Engine tokens found."
               />
             </div>
           )}

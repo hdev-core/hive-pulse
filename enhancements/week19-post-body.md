@@ -1,4 +1,4 @@
-![HivePulse SEO Contest Week 19 cover: week 18 drew three perfect 200/200 posts but needed five entrants to pay, so its 300 HIVE rolls over and week 19 opens at 600 HIVE, rising to 900 at twenty entrants](COVER_URL)
+![HivePulse SEO Contest Week 19 cover: week 18 drew three perfect 200/200 posts but needed five entrants to pay, so its 300 HIVE rolls over and week 19 opens at 600 HIVE, rising to 900 at twenty entrants](https://usermedia.actifit.io/MX4XY0PO2N32XBMJFZL2E6Y62EOM7D)
 
 **Summary:** Three writers entered week 18 and all three scored a perfect 200/200. The contest needs five entrants to pay, so nothing was paid and **the 300 HIVE pool rolls into week 19, which opens at 600 HIVE**. Two more writers would have paid all three of them.
 
@@ -38,7 +38,7 @@ From now on a scoring change starts only once the update is live in both stores.
 
 HivePulse 1.19.0 went to the Chrome Web Store and Firefox Add-ons today. Your browser installs the update on its own once each store approves the new version, usually within a few days. **Nothing about scoring changes in this release**, so your contest numbers stay exactly as they are.
 
-![HivePulse 1.19.0 before and after: the 1.18.0 popup had a price ticker, a title bar and a gauge row above the content and seven tabs below, with frontend descriptions that needed nearly three screens of scrolling; the 1.19.0 popup has one header row, five tabs, and every frontend on one screen as compact tiles with a copy-link button](SHOT_BEFORE_AFTER_URL)
+![HivePulse 1.19.0 before and after: the 1.18.0 popup had a price ticker, a title bar and a gauge row above the content and seven tabs below, with frontend descriptions that needed nearly three screens of scrolling; the 1.19.0 popup has one header row, five tabs, and every frontend on one screen as compact tiles with a copy-link button](https://usermedia.actifit.io/MX4XYLAMFURZO6ER6D78EEGS0NOBD4)
 
 ### What changed
 
@@ -48,7 +48,7 @@ HivePulse 1.19.0 went to the Chrome Web Store and Firefox Add-ons today. Your br
 - **Five tabs instead of seven**, with bigger labels. Settings moved behind the gear in the header.
 - **Prices moved to Wallet.** Wallet now shows the internal market price of HIVE alongside the exchange price.
 
-![The HivePulse 1.19.0 header: the logo, Voting Power and Resource Credits pills, the logged-in account, a settings gear and the side panel button, with the Voting Power explanation open after a tap](SHOT_HEADER_URL)
+![The HivePulse 1.19.0 header: the logo, Voting Power and Resource Credits pills, the logged-in account, a settings gear and the side panel button, with the Voting Power explanation open after a tap](https://usermedia.actifit.io/MX4XYXHNJHX0O864832I1PJZNC827)
 
 ### Also in 1.19.0
 

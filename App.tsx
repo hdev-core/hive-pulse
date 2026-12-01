@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
-import { fetchAccountStats, fetchHivePrice, fetchInternalMarketPrice } from './utils/hiveHelpers';
+import { fetchAccountStats, fetchInternalMarketPrice } from './utils/hiveHelpers';
 import { parseUrl, getTargetUrl, frontendIsStandard } from './utils/urlHelpers';
 import {
   bootstrapEcencyChat,
@@ -28,7 +28,6 @@ import { Header } from './components/Header';
 import { AddAccountModal } from './components/AddAccountModal';
 import { BottomNav } from './components/BottomNav';
 import { SwitcherView } from './components/views/SwitcherView';
-import { ShareView } from './components/views/ShareView';
 import { StatsView } from './components/views/StatsView';
 import { ChatView } from './components/views/ChatView';
 import { WalletView } from './components/views/WalletView';
@@ -100,11 +99,10 @@ const App: React.FC = () => {
   // --- PRICE FETCHING ---
   const refreshPrices = useCallback(async () => {
     try {
-      const [exchange, internal] = await Promise.all([
-        fetchHivePrice(),
-        fetchInternalMarketPrice()
-      ]);
-      setHivePrices({ exchange, internal });
+      // Only the internal-market price is shown now (Wallet's price card); the CoinGecko
+      // exchange price lived in the removed header ticker and Wallet fetches its own.
+      const internal = await fetchInternalMarketPrice();
+      setHivePrices({ exchange: null, internal });
     } catch (e) {
       console.error("Failed to refresh prices", e);
     }
@@ -857,9 +855,10 @@ const App: React.FC = () => {
       <Header
         username={settings.ecencyAccessToken ? settings.ecencyUsername : null}
         onLoginClick={() => setCurrentView(AppView.SETTINGS)}
+        onSettingsClick={() => setCurrentView(AppView.SETTINGS)}
+        settingsActive={currentView === AppView.SETTINGS}
         onLogoutClick={handleLogout}
         stats={accountStats}
-        prices={hivePrices}
         savedAccounts={savedAccounts}
         activeUsername={activeUsername}
         onSwitchAccount={handleSwitchAccount}
@@ -885,9 +884,6 @@ const App: React.FC = () => {
               updateSettings={updateSettings}
               settings={settings} // Pass settings for filtering active frontends
             />
-            )}
-            {currentView === AppView.SHARE && (
-            <ShareView tabState={tabState} allFrontends={allFrontends} />
             )}
             {currentView === AppView.NOTIFICATIONS && (
             <StatsView key={settings.rcUser || settings.ecencyUsername} settings={settings} allFrontends={allFrontends} />
@@ -923,7 +919,7 @@ const App: React.FC = () => {
             />
             )}
             {currentView === AppView.WALLET && (
-            <WalletView key={settings.rcUser || settings.ecencyUsername} settings={settings} updateSettings={updateSettings} onDataFetched={updateBadgeFromData} />
+            <WalletView key={settings.rcUser || settings.ecencyUsername} settings={settings} updateSettings={updateSettings} onDataFetched={updateBadgeFromData} internalPrice={hivePrices.internal} />
             )}
             {currentView === AppView.TRENDING && (
             <TrendingView settings={settings} allFrontends={allFrontends} />

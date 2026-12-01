@@ -7,13 +7,16 @@ interface TooltipProps {
   definition: string;
   children?: React.ReactNode;
   position?: 'top' | 'bottom';
+  // When set, the children themselves open the tooltip and no "?" icon is drawn. For
+  // places with no room for the icon, such as the header's VP/RC pills.
+  childrenAreTrigger?: boolean;
 }
 
 const TOOLTIP_WIDTH = 208; // w-52 = 13rem
 const EDGE_PADDING = 10;
 const GAP = 8;
 
-export const Tooltip: React.FC<TooltipProps> = ({ term, definition, children, position = 'top' }) => {
+export const Tooltip: React.FC<TooltipProps> = ({ term, definition, children, position = 'top', childrenAreTrigger = false }) => {
   const [visible, setVisible] = useState(false);
   const [style, setStyle] = useState<React.CSSProperties>({});
   const ref = useRef<HTMLSpanElement>(null);
@@ -49,6 +52,18 @@ export const Tooltip: React.FC<TooltipProps> = ({ term, definition, children, po
 
   return (
     <span ref={ref} className="relative inline-flex items-center gap-0.5">
+      {childrenAreTrigger ? (
+        <button
+          type="button"
+          onClick={() => (visible ? setVisible(false) : computeAndShow())}
+          onMouseEnter={computeAndShow}
+          onMouseLeave={() => setVisible(false)}
+          className="focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded-full"
+          aria-expanded={visible}
+        >
+          {children}
+        </button>
+      ) : (
       <span className="inline-flex items-center gap-0.5">
         {children || term}
         <button
@@ -62,6 +77,7 @@ export const Tooltip: React.FC<TooltipProps> = ({ term, definition, children, po
           <HelpCircle size={12} />
         </button>
       </span>
+      )}
 
       {visible &&
         ReactDOM.createPortal(

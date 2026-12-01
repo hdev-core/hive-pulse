@@ -4,6 +4,7 @@ import { CurrentTabState, ActionMode, FrontendId, FrontendConfig, AppSettings } 
 import { FrontendCard } from '../FrontendCard';
 import { Link as LinkIcon, Wallet, PenLine, ChevronDown, Grid } from 'lucide-react';
 import { DAPPS } from '../../constants';
+import { getTargetUrl, frontendIsStandard } from '../../utils/urlHelpers';
 import { DAppConfig } from '../../types';
 import UserSearch from '../../UserSearch';
 
@@ -19,6 +20,7 @@ export const SwitcherView: React.FC<SwitcherViewProps> = ({ tabState, onSwitch, 
   const [actionMode, setActionMode] = useState<ActionMode>(ActionMode.SAME_PAGE);
   const [searchedUser, setSearchedUser] = useState<string | null>(null);
   const [appsOpen, setAppsOpen] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Ensure displayFrontends are ordered according to activeFrontendIds from settings
   // activeFrontendIds is the single source of truth for what the user wants shown. The
@@ -57,8 +59,21 @@ export const SwitcherView: React.FC<SwitcherViewProps> = ({ tabState, onSwitch, 
 
   const activeDesc = MODES.find(m => m.mode === actionMode)?.desc;
 
+  // Share used to be its own tab; the copy button on each tile now does the same job. The
+  // link is always the same-page equivalent, whatever mode is selected for switching.
+  const sourceIsStandard = frontendIsStandard(detectedFrontend);
+  const copyLink = (id: FrontendId | string) => {
+    const url = getTargetUrl(id, tabState.path, ActionMode.SAME_PAGE, tabState.username,
+      tabState.author, tabState.permlink, allFrontends, tabState.isHiveUrl, sourceIsStandard);
+    // Only show the tick once the write succeeds; the side panel can reject it without focus.
+    navigator.clipboard.writeText(url).then(() => {
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 1500);
+    }).catch(err => console.warn('Copy link failed', err));
+  };
+
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3">
       <div className={`
         text-sm px-3 py-2 rounded-lg border flex items-center justify-between shadow-sm
         ${tabState.isHiveUrl 
@@ -81,7 +96,7 @@ export const SwitcherView: React.FC<SwitcherViewProps> = ({ tabState, onSwitch, 
 
       <UserSearch onUserSelect={(u) => setSearchedUser(u)} />
 
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-1">
         <div className="bg-slate-200/60 p-1 rounded-lg flex gap-1">
           {MODES.map((item) => (
             <button
@@ -107,19 +122,27 @@ export const SwitcherView: React.FC<SwitcherViewProps> = ({ tabState, onSwitch, 
         </div>
       </div>
 
-      <div className="flex flex-col gap-2">
+      <div className="grid grid-cols-2 gap-1.5">
         {displayFrontends.map((frontend) => (
-          <FrontendCard 
+          <FrontendCard
             key={frontend.id}
             config={frontend}
             isActive={!searchedUser && tabState.detectedFrontendId === frontend.id && actionMode === ActionMode.SAME_PAGE}
             onSwitch={(id) => onSwitch(id, actionMode, searchedUser || undefined)}
+            onCopyLink={tabState.isHiveUrl ? () => copyLink(frontend.id) : undefined}
+            copied={copiedId === frontend.id}
           />
         ))}
       </div>
+      <p className="sr-only" aria-live="polite">{copiedId ? 'Link copied' : ''}</p>
+      {!tabState.isHiveUrl && (
+        <p className="text-[11px] text-slate-400 text-center -mt-1">
+          Open a Hive page to copy its link for any frontend.
+        </p>
+      )}
 
       {/* dApps quick links */}
-      <div className="mt-2">
+      <div>
         <button
           onClick={() => setAppsOpen(!appsOpen)}
           className="w-full flex items-center justify-between px-1 py-2 text-xs text-slate-500 hover:text-slate-700 transition-colors"

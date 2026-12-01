@@ -35,7 +35,7 @@ export const OnboardingBanner: React.FC = () => {
       <Sparkles size={15} className="text-blue-500 mt-0.5 shrink-0" />
       <div className="flex-1 text-slate-600">
         <span className="font-semibold text-blue-700">New to Hive?</span>{' '}
-        Hover over the <span className="inline-flex items-center gap-0.5 font-semibold text-blue-600">? icons</span> next to terms like VP, RC, and HBD for quick explanations.
+        Hover over the <span className="inline-flex items-center gap-0.5 font-semibold text-blue-600">? icons</span> next to terms like HBD, or the VP and RC pills at the top, for quick explanations.
       </div>
       <button
         onClick={dismiss}

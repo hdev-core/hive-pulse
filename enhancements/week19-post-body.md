@@ -94,7 +94,7 @@ Quote-retweet the Week 19 announcement tweet with your own words about your Hive
 
 **Paste the link in your entry comment.** You need an entry for it to count.
 
-👉 **This is the tweet to quote:** TWEET_URL
+👉 **This is the tweet to quote:** https://x.com/HdevCore/status/2127811290341212263
 
 ## Our DHF proposal started paying today
 

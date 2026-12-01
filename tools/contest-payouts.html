@@ -120,39 +120,26 @@
    if the stated total does not match the sum of the transfers.
    ══════════════════════════════════════════════════════════════════════════════ */
 const ROUND = {
-  label:  'Week 17 - correction for our release timing',
-  window: 'one-off, 24 November 2026',
-  post:   'https://actifit.io/hive-177727/@hdev/hivepulse-seo-contest-week-16-results-week-17-open',
-  // NOT a re-score, and nobody gives anything back. The week 17 placings and payouts STAND.
-  //
-  // The week 17 post (live 15:21 UTC, 17 Nov) told entrants, in its rules:
-  //   'Reading Ease is the whole number HivePulse shows you, and from today it is the same
-  //    number your published post receives.'
-  // That was false for anyone writing that day. 1.18.0, which carried the new readability
-  // rule, was committed at 18:21 UTC and approved on AMO at 18:36 UTC; no browser had it
-  // when the post went live, and the post never said an update was needed.
-  //
-  // @itx.wardah published 17:29 UTC and @fluer 19:07 UTC. On the 1.17.0 engine their
-  // panels ran, both scored ease 60 / SEO 100 - exactly what they were shown. The judge
-  // used 1.18.0 and gave them 99.5, off the podium. On the engine they had, the round was a
-  // five-way tie at 100, which pays 60 each. This pays each of them that 60, from us, as a
-  // correction for a promise we published and broke. Labelled as such everywhere.
-  expectedTotal: 120,
-  memoTag: 'HivePulse correction week 17',
+  label:  'Week 18 - below threshold, curation only',
+  window: '24 November - 1 December 2026, 12:00 UTC',
+  post:   'https://actifit.io/hive-177727/@hdev/hivepulse-seo-contest-week-17-results-week-18-open',
+  // Three entrants against a published minimum of five, so under the rule in the week 18
+  // post ("Fewer than 5: nothing - the pool rolls into week 19") NO prizes are paid and the
+  // 300 HIVE carries into week 19, which opens at 600. The same post promises every
+  // qualifying entry is still scored, listed, upvoted and reblogged - that is section 1.
+  // Archived in contest-results-week18.csv.
+  expectedTotal: 0,
+  memoTag: 'HivePulse week 18',
 };
 
-// No curation attached to a correction.
-const CURATION = [];
-
-const PAYMENTS = [
-  { to:'itx.wardah', amount:60,
-    parts:[['Correction - week 17 readability rule shipped after you posted', 60]],
-    memo:'HivePulse: 60 HIVE, a correction - you were right. Our week 17 post said: "Reading Ease is the whole number HivePulse shows you, and from today it is the same number your published post receives." That was not true when you posted. You published at 17:29 UTC on 17 November; the update carrying the new readability rule did not reach any store until 18:36 UTC, and we never told anyone to update. The version you had scored your post ease 60 and SEO 100, exactly as you saw, and you checked it carefully. On that version all five entries tied at 100, which pays 60 each. This is that 60, from us. The placings stand and nobody gives anything back - this corrects our mistake, not your score. Thank you for pushing on it.' },
-
-  { to:'fluer', amount:60,
-    parts:[['Correction - week 17 readability rule shipped after you posted', 60]],
-    memo:'HivePulse: 60 HIVE, a correction for our mistake. Our week 17 post said: "Reading Ease is the whole number HivePulse shows you, and from today it is the same number your published post receives." That was not true on the day you posted. You published at 19:07 UTC on 17 November, before the update carrying the new readability rule could have reached your browser, and we never told anyone to update. On the version you had, your post scored ease 60 and SEO 100. On that version all five entries tied at 100, which pays 60 each. This is that 60, from us. The placings stand and nobody gives anything back - this corrects our mistake, not your score.' },
+const CURATION = [
+  { place:'qualified', seo:100, geo:100, author:'itx.wardah', permlink:'1-best-shopping-day-wedding-season-is-coming-with-perks' },
+  { place:'qualified', seo:100, geo:100, author:'vaneex',     permlink:'best-day1graduation-ceremony-2meeting-my-favorite-people' },
+  { place:'qualified', seo:100, geo:100, author:'nursejoe',   permlink:'imagine-a-world-without-internet-4-ultimate-changes-guide' },
 ];
+
+// Nothing to send: the round is below threshold. Section 2 stays empty and cannot arm.
+const PAYMENTS = [];
 
 /* ══════════════════════════════════════════════════════════════════════════════ */
 
@@ -379,6 +366,7 @@ $('arm').oninput = e => {
 };
 
 $('btnPay').onclick = async () => {
+  if (!PAYMENTS.length) return alert('Nothing to send this round.');
   const me = acct();
   const total = PAYMENTS.reduce((a,p)=>a+p.amount,0);
 

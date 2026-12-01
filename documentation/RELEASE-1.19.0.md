@@ -1,6 +1,9 @@
 # HivePulse 1.19.0 — store submission
 
-> **STATUS: PACKAGED AND READY TO SUBMIT.** Built 1 Dec 2026 from `develop` after PR #20,
+> **STATUS: SUBMITTED 1 Dec 2026. LIVE on Firefox AMO (`public`, AMO API, 1 Dec). Chrome Web
+> Store: in review, listing still shows 1.18.0.**
+>
+> Packaging: Built 1 Dec 2026 from `develop` after PR #20,
 > #21 and #22 were merged and after week 18 was judged and archived as
 > `contest-results-week18.csv`. Everything under Verification was run, not assumed.
 

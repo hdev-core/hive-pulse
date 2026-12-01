@@ -20,7 +20,7 @@ import { createEcencyLoginPayload, createEcencyToken } from './utils/ecencyLogin
 import { isHostPermissionError } from './utils/keychainHelpers';
 import { CurrentTabState, FrontendId, ActionMode, AppSettings, AccountStats, AppView, Channel, Message, HivePrices, SavedAccount, HiveNotificationType } from './types';
 import { FRONTENDS, HIVE_RPC_NODES, HIVE_ENGINE_RPC_NODES } from './constants';
-import { DEFAULT_SETTINGS, patchSettings } from './utils/settingsStore';
+import { DEFAULT_SETTINGS, patchSettings, mergeStoredSettings } from './utils/settingsStore';
 import { Activity } from 'lucide-react';
 
 // Components
@@ -312,7 +312,9 @@ const App: React.FC = () => {
         try {
            chrome.storage.local.get(['settings', 'channels', 'unreadCounts', 'savedAccounts'], (result: any) => {
               if (result.settings) {
-                 const saved = { ...DEFAULT_SETTINGS, ...result.settings };
+                 // Same merge as readSettings, so the popup and the background agree on
+                 // which frontends are active - including one added since the last save.
+                 const saved = mergeStoredSettings(result.settings);
                  setSettings(saved);
                  if (saved.ecencyUserId && saved.ecencyUsername) {
                     setUserMap(prev => ({ ...prev, [saved.ecencyUserId!]: saved.ecencyUsername! }));

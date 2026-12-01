@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { parseUrl, getTargetUrl, frontendIsStandard, carriesAcross } from './urlHelpers';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { parseUrl, getTargetUrl, frontendIsStandard, carriesAcross, redirectWorthTaking } from './urlHelpers';
 import { FRONTENDS } from '../constants';
 import { ActionMode, FrontendConfig } from '../types';
 
@@ -439,5 +441,72 @@ describe('only condenser routes carry between standard frontends', () => {
     expect(carriesAcross('/proposals/123')).toBe(true);
     expect(carriesAcross('/trendingfoo')).toBe(false);
     expect(carriesAcross('/tx/trending')).toBe(false);
+  });
+});
+
+describe('redirectWorthTaking — auto-redirect never trades a real page for a home page', () => {
+  // With autoRedirect on, banksia.io/tx/<id> has no equivalent anywhere, so the target is the
+  // preferred frontend's home. Taking that redirect discards the transaction the user opened.
+  // HiveScan always did this; Banksia would have too.
+  const auto = (url: string, preferred: string) => {
+    const s = parseUrl(url, F);
+    const src = F.find(f => f.id === s.detectedFrontendId);
+    const target = getTargetUrl(preferred, s.path, ActionMode.SAME_PAGE, s.username, s.author,
+      s.permlink, F, s.isHiveUrl, frontendIsStandard(src));
+    return redirectWorthTaking(url, target) ? target : 'STAY';
+  };
+
+  it('stays on explorer pages that have no counterpart', () => {
+    expect(auto('https://banksia.io/tx/abc123', 'PEAKD')).toBe('STAY');
+    expect(auto('https://banksia.io/b/90000000', 'ECENCY')).toBe('STAY');
+    expect(auto('https://hivescan.info/tx/abc123', 'PEAKD')).toBe('STAY');
+  });
+
+  it('still redirects everything that does carry', () => {
+    expect(auto('https://banksia.io/@hdev/some-post', 'PEAKD')).toBe('https://peakd.com/@hdev/some-post');
+    expect(auto('https://banksia.io/@hdev', 'PEAKD')).toBe('https://peakd.com/@hdev');
+    expect(auto('https://banksia.io/trending/hive-177727', 'ECENCY'))
+      .toBe('https://ecency.com/trending/hive-177727');
+  });
+
+  it('still redirects a home page to the preferred home page', () => {
+    expect(auto('https://banksia.io/', 'PEAKD')).toBe('https://peakd.com/');
+    expect(auto('https://ecency.com/?ref=x', 'PEAKD')).toBe('https://peakd.com/');
+  });
+
+  it('keeps the old behaviour for anything it cannot parse', () => {
+    expect(redirectWorthTaking('not a url', 'https://peakd.com/')).toBe(true);
+  });
+});
+
+describe('redirectWorthTaking — a home page is the target frontend\'s own root', () => {
+  // Found in review. A custom frontend's domain can carry a path, so its home is /hive/, and
+  // a bare pathname === '/' test bounced a Banksia transaction page there anyway.
+  const prefixed: FrontendConfig = { ...mirror, id: 'custom-prefixed', domain: 'mirror.example/hive',
+    customDomain: 'mirror.example/hive' };
+  const G = [...F, prefixed];
+  const home = getTargetUrl('custom-prefixed', '/', ActionMode.SAME_PAGE, null, null, null, G);
+
+  it('computes that home with the path', () => {
+    expect(home).toBe('https://mirror.example/hive/');
+  });
+
+  it('stays on an explorer page rather than bouncing to that home', () => {
+    const s = parseUrl('https://banksia.io/tx/abc', G);
+    const target = getTargetUrl('custom-prefixed', s.path, ActionMode.SAME_PAGE, s.username,
+      s.author, s.permlink, G, s.isHiveUrl, true);
+    expect(target).toBe(home);
+    expect(redirectWorthTaking('https://banksia.io/tx/abc', target, home)).toBe(false);
+  });
+
+  it('still takes a real page on that frontend', () => {
+    expect(redirectWorthTaking('https://banksia.io/@a/p', 'https://mirror.example/hive/@a/p', home)).toBe(true);
+  });
+
+  it('is wired into the background auto-redirect with the preferred frontend\'s home', () => {
+    // Found in review: dropping the check from background.ts left every test green.
+    const bg = readFileSync(resolve(__dirname, '../background.ts'), 'utf8');
+    expect(bg).toMatch(/redirectWorthTaking\(tab\.url, newUrl, preferredHome\)/);
+    expect(bg).toMatch(/const preferredHome = getTargetUrl\(settings\.preferredFrontendId, '\/'/);
   });
 });

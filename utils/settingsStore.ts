@@ -33,6 +33,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // Only frontends marked active. Mapping every entry meant an entry added as active:false
   // (a source-detection-only frontend) still showed up as a switch target on fresh installs.
   activeFrontendIds: FRONTENDS.filter(f => f.active).map(f => f.id),
+  knownFrontendIds: FRONTENDS.filter(f => f.active).map(f => f.id),
   customFrontends: [],
   hiveRpcNode: HIVE_RPC_NODES[0],
   heRpcNode: HIVE_ENGINE_RPC_NODES[0],
@@ -45,10 +46,54 @@ export const DEFAULT_SETTINGS: AppSettings = {
 const hasStorage = (): boolean =>
   typeof chrome !== 'undefined' && !!chrome.storage && !!chrome.storage.local;
 
+// The built-ins that were OFFERED - shipped active - before knownFrontendIds was tracked.
+// Anyone upgrading from an earlier version has seen all of these, so only frontends added
+// or switched on AFTER them count as new. Fixed on purpose: it must not grow when a
+// frontend is added.
+//
+// Suseona is deliberately absent. It ships active:false, so nobody was ever offered it; when
+// it is promoted to active, existing users must get it switched on like any new frontend.
+const FRONTENDS_BEFORE_TRACKING: string[] = [
+  FrontendId.PEAKD, FrontendId.ECENCY, FrontendId.HIVEBLOG, FrontendId.INLEO,
+  FrontendId.ACTIFIT, FrontendId.WAIVIO, FrontendId.LIKETU, FrontendId.HIVESCAN,
+  FrontendId.THREESPEAK, FrontendId.UREKA, FrontendId.SLOTHBUZZ,
+];
+
+/**
+ * Stored settings over the defaults, plus any NEW built-in frontend switched on.
+ *
+ * A saved activeFrontendIds replaces the default list wholesale, so a frontend added in an
+ * update only ever reached fresh installs: everyone else found it switched off at the bottom
+ * of Settings. SlothBuzz and Ureka shipped that way, and Banksia would have too.
+ *
+ * Only frontends the user has never been offered are added - a frontend they turned off
+ * stays off, because it is in knownFrontendIds by then. Appended at the end, so the user's
+ * ordering is untouched. Pure, and used by BOTH load paths (the background's readSettings and
+ * the popup's hydrate); if only one applied it, popup and background would disagree on which
+ * frontends are active. Not written back here: a later save carries the result, and until
+ * then every read derives the same answer.
+ */
+export const mergeStoredSettings = (stored?: Partial<AppSettings> | null): AppSettings => {
+  const s: AppSettings = { ...DEFAULT_SETTINGS, ...(stored || {}) };
+  if (!stored) return s; // fresh install: the defaults already list every active built-in
+  const known = new Set<string>(stored.knownFrontendIds ?? FRONTENDS_BEFORE_TRACKING);
+  const added = FRONTENDS
+    .filter(f => f.active && !known.has(f.id) && !s.activeFrontendIds.includes(f.id))
+    .map(f => f.id);
+  return {
+    ...s,
+    activeFrontendIds: [...s.activeFrontendIds, ...added],
+    // Only ACTIVE built-ins count as offered. Recording off-by-default ones too meant a
+    // frontend shipped active:false and promoted later would be "known" to everyone already,
+    // and reach fresh installs only - the bug this function exists to fix. Found in review.
+    knownFrontendIds: FRONTENDS.filter(f => f.active).map(f => f.id),
+  };
+};
+
 export const readSettings = async (): Promise<AppSettings> => {
   if (!hasStorage()) return { ...DEFAULT_SETTINGS };
   const stored = await chrome.storage.local.get(['settings']);
-  return { ...DEFAULT_SETTINGS, ...(stored.settings || {}) };
+  return mergeStoredSettings(stored.settings);
 };
 
 // Settings live as a single blob under one storage key, written from the popup, the

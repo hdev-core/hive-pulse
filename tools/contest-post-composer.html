@@ -57,9 +57,21 @@ const $ = id => document.getElementById(id);
    ══════════════════════════════════════════════════════════════════════════════ */
 // Keep this in step with package.json. It was pinned at 1.14.0 for three releases and
 // mislabelled every post published in that time.
-const APP_VERSION = 'hivepulse/1.18.0';
+const APP_VERSION = 'hivepulse/1.19.0';
 
 const PRESETS = {
+  // Publishing week 18's results and opening week 19. Three entrants, all on 200/200, two
+  // short of the threshold, so nothing paid and the pool rolled: week 19 opens at 600.
+  // Carries the week 17 correction and the DHF "started paying" update.
+  week19: {
+    title:       'HivePulse SEO Contest: Why Week 19 Is Worth 600 HIVE',
+    permlink:    'hivepulse-seo-contest-week-18-results-week-19-open',
+    community:   'hive-177727',
+    tags:        'hivepulse seo contest hive writing',
+    description: 'Week 18 drew three perfect SEO contest entries but needed five to pay, so its 300 HIVE rolls over and week 19 of the HivePulse SEO contest opens at 600 HIVE.',
+    draft:       '../enhancements/week19-post-body.md',
+  },
+
   // Publishing week 17's results and opening week 18. First round judged on the 1.18.0
   // rubric, and it decided the podium: every entry scored GEO 100, so readability alone
   // separated the field and half a point put two writers off the board.
@@ -147,7 +159,7 @@ const PRESETS = {
 };
 
 // ⬇ THE ONLY LINE TO CHANGE between rounds.
-const ROUND = PRESETS.week18;
+const ROUND = PRESETS.week19;
 
 const DRAFT_URL = ROUND.draft;
 const RPC = 'https://api.hive.blog';
@@ -224,6 +236,11 @@ $('publish').onclick = async () => {
   const tags=$('tags').value.trim().split(/\s+/).filter(Boolean);
   if (!account||!title||!permlink||!community||!body||!tags.length) return alert('Account, title, permlink, community, tags, and body are required.');
   if (!/^[a-z0-9][a-z0-9-]{2,254}$/.test(permlink)) return alert('Permlink must use lowercase letters, numbers, and hyphens.');
+  // Drafts carry placeholders (COVER_URL, TWEET_URL, SHOT_*_URL) until the images are
+  // uploaded and the anchor tweet exists. Publishing one would put a broken image or a
+  // dead "tweet to quote" on chain.
+  const unfilled = body.match(/\b(?:[A-Z]+_)+URL\b/g);
+  if (unfilled) return alert('REFUSING TO PUBLISH: unfilled placeholder(s) in the body: ' + [...new Set(unfilled)].join(', '));
   const existing = await permlinkExists(account, permlink);
   if (existing && !$('allowEdit').checked) {
     const votes = (existing.active_votes || []).length;

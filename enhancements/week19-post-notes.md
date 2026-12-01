@@ -49,3 +49,17 @@ Keep the one-click vote links from the week 18 post.
   round's entry comment.
 - Cross-posting into Hdev Contests is optional; entrants must link the ORIGINAL.
 - Keep the Hdev Contests subscribe line at the foot of the post.
+
+## 4. Status on 1 Dec (judging day)
+
+- Week 18 judged: 3 entrants, all 200/200, below threshold. Nothing paid. Curation done and
+  verified on chain. Archived as `contest-results-week18.csv`.
+- **When judging week 19, set `CARRIED_FORWARD = 300`** in `scripts/judge-contest.mjs`.
+  The guard will refuse otherwise, but set it deliberately.
+- The week 17 correction (60 HIVE each, 24 Nov 17:45 UTC) is confirmed on chain and is in
+  the post.
+- 1.19.0 (compact popup, Banksia, redirect fix) is announced in the post with screenshots.
+  It carries NO scoring change, so the post's "rules unchanged since week 17" line is true
+  regardless of when the stores approve it. Do not promise a store date.
+- The post body has four placeholders (`COVER_URL`, `SHOT_BEFORE_AFTER_URL`,
+  `SHOT_HEADER_URL`, `TWEET_URL`). The composer refuses to publish while any remain.

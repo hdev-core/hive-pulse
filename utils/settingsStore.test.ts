@@ -1,5 +1,7 @@
-import { describe, it, expect } from 'vitest';
-import { mergeStoredSettings, DEFAULT_SETTINGS } from './settingsStore';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { mergeStoredSettings, DEFAULT_SETTINGS, readSettings, patchSettings } from './settingsStore';
 import { FRONTENDS } from '../constants';
 import { FrontendId } from '../types';
 
@@ -59,11 +61,51 @@ describe('mergeStoredSettings', () => {
     expect(s.activeFrontendIds).not.toContain(FrontendId.SUSEONA);
   });
 
-  it('records every built-in as known afterwards', () => {
-    expect(mergeStoredSettings(legacy).knownFrontendIds).toEqual(FRONTENDS.map(f => f.id));
+  it('records every ACTIVE built-in as known afterwards, and only those', () => {
+    expect(mergeStoredSettings(legacy).knownFrontendIds)
+      .toEqual(FRONTENDS.filter(f => f.active).map(f => f.id));
+  });
+
+  it('leaves an off-by-default built-in un-offered, so promoting it later reaches everyone', () => {
+    // Found in review. Suseona ships active:false and its own comment plans to promote it.
+    // Had it been recorded as known, the promotion would reach fresh installs only.
+    expect(mergeStoredSettings(legacy).knownFrontendIds).not.toContain(FrontendId.SUSEONA);
+    expect(DEFAULT_SETTINGS.knownFrontendIds).not.toContain(FrontendId.SUSEONA);
   });
 
   it('keeps the rest of the stored settings', () => {
     expect(mergeStoredSettings(legacy).preferredFrontendId).toBe(FrontendId.ECENCY);
+  });
+});
+
+describe('the merge is actually wired in', () => {
+  // Found in review: the pure function was tested, but removing it from either load path
+  // left every test green. A tested helper nothing calls proves nothing.
+  const stored: { settings?: unknown } = {};
+  beforeEach(() => {
+    stored.settings = JSON.parse(JSON.stringify(legacy));
+    (globalThis as any).chrome = { storage: { local: {
+      get: async () => ({ settings: stored.settings }),
+      set: async (v: { settings: unknown }) => { stored.settings = v.settings; },
+    } } };
+  });
+  afterEach(() => { delete (globalThis as any).chrome; });
+
+  it('readSettings switches Banksia on for a stored legacy user', async () => {
+    expect((await readSettings()).activeFrontendIds).toContain(FrontendId.BANKSIA);
+  });
+
+  it('turning Banksia off before anything else was ever saved keeps it off', async () => {
+    // The real path: the popup patches activeFrontendIds, patchSettings re-reads through
+    // readSettings (which adds Banksia and marks it known), then the patch removes it.
+    const now = await readSettings();
+    await patchSettings({ activeFrontendIds: now.activeFrontendIds.filter(id => id !== FrontendId.BANKSIA) });
+    expect((await readSettings()).activeFrontendIds).not.toContain(FrontendId.BANKSIA);
+  });
+
+  it('the popup hydrates through the same merge as the background', () => {
+    const app = readFileSync(resolve(__dirname, '../App.tsx'), 'utf8');
+    expect(app).toMatch(/const saved = mergeStoredSettings\(result\.settings\)/);
+    expect(app).not.toMatch(/\{\s*\.\.\.DEFAULT_SETTINGS,\s*\.\.\.result\.settings\s*\}/);
   });
 });

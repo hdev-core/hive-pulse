@@ -33,7 +33,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // Only frontends marked active. Mapping every entry meant an entry added as active:false
   // (a source-detection-only frontend) still showed up as a switch target on fresh installs.
   activeFrontendIds: FRONTENDS.filter(f => f.active).map(f => f.id),
-  knownFrontendIds: FRONTENDS.map(f => f.id),
+  knownFrontendIds: FRONTENDS.filter(f => f.active).map(f => f.id),
   customFrontends: [],
   hiveRpcNode: HIVE_RPC_NODES[0],
   heRpcNode: HIVE_ENGINE_RPC_NODES[0],
@@ -46,13 +46,17 @@ export const DEFAULT_SETTINGS: AppSettings = {
 const hasStorage = (): boolean =>
   typeof chrome !== 'undefined' && !!chrome.storage && !!chrome.storage.local;
 
-// The built-ins that existed before knownFrontendIds was tracked. Anyone upgrading from an
-// earlier version has been offered all of these, so only frontends added AFTER them count as
-// new. Fixed on purpose: it must not grow when a frontend is added.
+// The built-ins that were OFFERED - shipped active - before knownFrontendIds was tracked.
+// Anyone upgrading from an earlier version has seen all of these, so only frontends added
+// or switched on AFTER them count as new. Fixed on purpose: it must not grow when a
+// frontend is added.
+//
+// Suseona is deliberately absent. It ships active:false, so nobody was ever offered it; when
+// it is promoted to active, existing users must get it switched on like any new frontend.
 const FRONTENDS_BEFORE_TRACKING: string[] = [
   FrontendId.PEAKD, FrontendId.ECENCY, FrontendId.HIVEBLOG, FrontendId.INLEO,
   FrontendId.ACTIFIT, FrontendId.WAIVIO, FrontendId.LIKETU, FrontendId.HIVESCAN,
-  FrontendId.THREESPEAK, FrontendId.UREKA, FrontendId.SLOTHBUZZ, FrontendId.SUSEONA,
+  FrontendId.THREESPEAK, FrontendId.UREKA, FrontendId.SLOTHBUZZ,
 ];
 
 /**
@@ -79,7 +83,10 @@ export const mergeStoredSettings = (stored?: Partial<AppSettings> | null): AppSe
   return {
     ...s,
     activeFrontendIds: [...s.activeFrontendIds, ...added],
-    knownFrontendIds: FRONTENDS.map(f => f.id),
+    // Only ACTIVE built-ins count as offered. Recording off-by-default ones too meant a
+    // frontend shipped active:false and promoted later would be "known" to everyone already,
+    // and reach fresh installs only - the bug this function exists to fix. Found in review.
+    knownFrontendIds: FRONTENDS.filter(f => f.active).map(f => f.id),
   };
 };
 

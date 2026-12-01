@@ -79,11 +79,14 @@ export const carriesAcross = (path: string): boolean => CARRIED_ROUTE.test(path)
  * A home page to a home page still redirects - that is exactly the content that carries.
  * Manual switching from the popup is untouched; an explicit click to go home is a choice.
  */
-export const redirectWorthTaking = (sourceUrl: string, targetUrl: string): boolean => {
+export const redirectWorthTaking = (sourceUrl: string, targetUrl: string, targetHomeUrl?: string): boolean => {
   let from: URL, to: URL;
   try { from = new URL(sourceUrl); to = new URL(targetUrl); } catch { return true; }
-  const isHome = (u: URL) => u.pathname === '/';
-  return isHome(from) || !isHome(to);
+  // The target's home is passed in, not assumed to be '/': a custom frontend's domain can
+  // carry a path (mirror.example/hive), so its home is /hive/ and a bare '/' test missed it.
+  const strip = (u: string) => u.replace(/\/+$/, '');
+  const targetIsHome = to.pathname === '/' || (!!targetHomeUrl && strip(targetUrl) === strip(targetHomeUrl));
+  return from.pathname === '/' || !targetIsHome;
 };
 
 export const frontendIsStandard = (f?: FrontendConfig | null): boolean =>

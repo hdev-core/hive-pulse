@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { parseUrl, getTargetUrl, frontendIsStandard, carriesAcross, redirectWorthTaking } from './urlHelpers';
 import { FRONTENDS } from '../constants';
 import { ActionMode, FrontendConfig } from '../types';
@@ -474,5 +476,37 @@ describe('redirectWorthTaking — auto-redirect never trades a real page for a h
 
   it('keeps the old behaviour for anything it cannot parse', () => {
     expect(redirectWorthTaking('not a url', 'https://peakd.com/')).toBe(true);
+  });
+});
+
+describe('redirectWorthTaking — a home page is the target frontend\'s own root', () => {
+  // Found in review. A custom frontend's domain can carry a path, so its home is /hive/, and
+  // a bare pathname === '/' test bounced a Banksia transaction page there anyway.
+  const prefixed: FrontendConfig = { ...mirror, id: 'custom-prefixed', domain: 'mirror.example/hive',
+    customDomain: 'mirror.example/hive' };
+  const G = [...F, prefixed];
+  const home = getTargetUrl('custom-prefixed', '/', ActionMode.SAME_PAGE, null, null, null, G);
+
+  it('computes that home with the path', () => {
+    expect(home).toBe('https://mirror.example/hive/');
+  });
+
+  it('stays on an explorer page rather than bouncing to that home', () => {
+    const s = parseUrl('https://banksia.io/tx/abc', G);
+    const target = getTargetUrl('custom-prefixed', s.path, ActionMode.SAME_PAGE, s.username,
+      s.author, s.permlink, G, s.isHiveUrl, true);
+    expect(target).toBe(home);
+    expect(redirectWorthTaking('https://banksia.io/tx/abc', target, home)).toBe(false);
+  });
+
+  it('still takes a real page on that frontend', () => {
+    expect(redirectWorthTaking('https://banksia.io/@a/p', 'https://mirror.example/hive/@a/p', home)).toBe(true);
+  });
+
+  it('is wired into the background auto-redirect with the preferred frontend\'s home', () => {
+    // Found in review: dropping the check from background.ts left every test green.
+    const bg = readFileSync(resolve(__dirname, '../background.ts'), 'utf8');
+    expect(bg).toMatch(/redirectWorthTaking\(tab\.url, newUrl, preferredHome\)/);
+    expect(bg).toMatch(/const preferredHome = getTargetUrl\(settings\.preferredFrontendId, '\/'/);
   });
 });

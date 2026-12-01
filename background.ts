@@ -508,7 +508,9 @@ chrome.tabs.onUpdated.addListener(async (tabId: number, changeInfo: any, tab: an
       // carried over from another profile). Redirecting to it is never right.
       // And not to a bare home page when the user was on a real one: nothing carried, so the
       // redirect would only discard what they opened. See redirectWorthTaking.
-      if (newUrl && newUrl !== '#' && newUrl !== tab.url && redirectWorthTaking(tab.url, newUrl)) {
+      const preferredHome = getTargetUrl(settings.preferredFrontendId, '/', ActionMode.SAME_PAGE,
+        null, null, null, allFrontends);
+      if (newUrl && newUrl !== '#' && newUrl !== tab.url && redirectWorthTaking(tab.url, newUrl, preferredHome)) {
         chrome.tabs.update(tabId, { url: newUrl });
       }
     }

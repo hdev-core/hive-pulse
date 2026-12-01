@@ -50,6 +50,22 @@ const UNRESOLVED_PLACEHOLDER = /\{\{[^}]*\}\}/;
  * became peakd.com/creators. A custom frontend built from the Add-Frontend defaults is a
  * genuine mirror, so it qualifies on its post shape.
  */
+/**
+ * The bare paths a standard frontend may carry to another one: the condenser routes
+ * sharesCondenserRoutes promises, plus the condenser feed sorts every such frontend serves.
+ *
+ * Carrying used to mean ANY path between two standard frontends, which only held while
+ * every standard frontend served nothing but condenser routes. Banksia broke that: it serves
+ * all of these AND an explorer and shop of its own, so banksia.io/tx/<id>, /b/<n>, /compose
+ * and /create rode across verbatim - hive.blog/tx/<id> is a 404, and with autoRedirect on
+ * that is an automatic navigation into it. Found by review on the PR that added Banksia.
+ * The same allowlist stops hive.blog/tags landing on banksia.io/tags, also a 404.
+ *
+ * Anything else goes to the target's home, which was always the fallback.
+ */
+const CARRIED_ROUTE = /^\/(trending|created|hot|promoted|payout|payout_comments|muted|communities|witnesses|proposals)(\/|\?|#|$)/;
+export const carriesAcross = (path: string): boolean => CARRIED_ROUTE.test(path);
+
 export const frontendIsStandard = (f?: FrontendConfig | null): boolean =>
   !!f && (f.sharesCondenserRoutes === true
     || (!!f.isCustom && usesStandardPostPath(f.linkStructure?.post)));
@@ -342,6 +358,7 @@ export const getTargetUrl = (
             // none of the rest, so the weaker test carried bare paths onto pages that do
             // not exist there.
             finalPath = frontendIsStandard(targetConfig) && sourceIsHive && sourceIsStandard
+              && carriesAcross(currentPath)
               ? currentPath
               : '/';
         }
@@ -370,6 +387,7 @@ export const getTargetUrl = (
         // with autoRedirect on that is an automatic navigation into it. Same for HiveScan
         // and Liketu. This is the exact failure sharesCondenserRoutes was added to stop.
         finalPath = sourceIsHive && sourceIsStandard && frontendIsStandard(targetConfig)
+          && carriesAcross(currentPath)
           ? currentPath : '/';
       }
     }

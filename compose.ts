@@ -24,8 +24,9 @@ const COMPOSE_HOSTS: Record<string, RegExp> = {
   'slothbuzz.com':  /\/publish|\/submit/,
   'blog.suseona.com': /\/create/,
   // Banksia writes at /compose (and /compose/<draftId>). NOT /create - that is its
-  // account-creation page, and /submit and /publish are 404s there.
-  'banksia.io':     /\/compose/,
+  // account-creation page, and /submit and /publish are 404s there. Anchored, so a post
+  // like /@alice/composer-spotlight does not mount the analyzer on a page with no editor.
+  'banksia.io':     /^\/compose(\/|$)/,
 };
 
 // ── Hive RPC (trending tag suggestions only) ─────────────────────────────────

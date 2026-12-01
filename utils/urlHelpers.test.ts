@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseUrl, getTargetUrl, frontendIsStandard } from './urlHelpers';
+import { parseUrl, getTargetUrl, frontendIsStandard, carriesAcross } from './urlHelpers';
 import { FRONTENDS } from '../constants';
 import { ActionMode, FrontendConfig } from '../types';
 
@@ -398,5 +398,46 @@ describe('Banksia — every route confirmed live on 2026-12-01', () => {
   it('composes at /compose, not /create, which is account creation', () => {
     expect(getTargetUrl('BANKSIA', '/x', ActionMode.COMPOSE, null, null, null, F))
       .toBe('https://banksia.io/compose');
+  });
+});
+
+describe('only condenser routes carry between standard frontends', () => {
+  // Found by review on the Banksia PR. Carrying used to mean ANY path between two standard
+  // frontends. Banksia is standard - it serves every condenser route - but most of its site
+  // is an explorer and shop of its own, so its paths rode across: banksia.io/tx/<id> became
+  // hive.blog/tx/<id>, a 404, and with autoRedirect on that is an automatic navigation.
+  const from = (url: string, target: string) => {
+    const s = parseUrl(url, F);
+    const src = F.find(f => f.id === s.detectedFrontendId);
+    return getTargetUrl(target, s.path, ActionMode.SAME_PAGE, s.username, s.author, s.permlink,
+      F, s.isHiveUrl, frontendIsStandard(src));
+  };
+
+  it('sends Banksia explorer pages home instead of to a 404', () => {
+    for (const p of ['/tx/abc123', '/b/90000000', '/blocks', '/nodes', '/compose', '/create']) {
+      expect(from(`https://banksia.io${p}`, 'HIVEBLOG')).toBe('https://hive.blog/');
+      expect(from(`https://banksia.io${p}`, 'PEAKD')).toBe('https://peakd.com/');
+    }
+  });
+
+  it('still carries the routes Banksia shares, in both directions', () => {
+    expect(from('https://banksia.io/trending/hive-177727', 'HIVEBLOG'))
+      .toBe('https://hive.blog/trending/hive-177727');
+    expect(from('https://peakd.com/created/hive-177727', 'BANKSIA'))
+      .toBe('https://banksia.io/created/hive-177727');
+    expect(from('https://ecency.com/witnesses', 'BANKSIA')).toBe('https://banksia.io/witnesses');
+  });
+
+  it('stops a route Banksia lacks from landing on it', () => {
+    // hive.blog/tags is real there; banksia.io/tags is a 404.
+    expect(from('https://hive.blog/tags', 'BANKSIA')).toBe('https://banksia.io/');
+  });
+
+  it('matches whole route segments only, with or without a query', () => {
+    expect(carriesAcross('/trending')).toBe(true);
+    expect(carriesAcross('/trending/hive-1?x=1')).toBe(true);
+    expect(carriesAcross('/proposals/123')).toBe(true);
+    expect(carriesAcross('/trendingfoo')).toBe(false);
+    expect(carriesAcross('/tx/trending')).toBe(false);
   });
 });

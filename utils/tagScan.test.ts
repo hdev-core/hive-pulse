@@ -138,8 +138,10 @@ describe('chipLabel — a chip without its own remove control', () => {
   });
 
   it('leaves an SVG close control, which has no text, exactly as before', () => {
-    const peakd = '<span class="tag">hive<button class="close"><svg viewBox="0 0 1 1"></svg></button></span>';
-    expect(chipLabel(el(peakd))).toBe('hive');
+    // Illustrative markup, not copied from any site: the point is a close control that
+    // contributes no text, which is how the long-standing scan was always handled.
+    const svgClose = '<span class="tag">hive<button class="close"><svg viewBox="0 0 1 1"></svg></button></span>';
+    expect(chipLabel(el(svgClose))).toBe('hive');
   });
 
   it('strips a typed × the same way the old scan did', () => {

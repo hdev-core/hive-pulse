@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
-import { fetchAccountStats, fetchHivePrice, fetchInternalMarketPrice } from './utils/hiveHelpers';
+import { fetchAccountStats, fetchInternalMarketPrice } from './utils/hiveHelpers';
 import { parseUrl, getTargetUrl, frontendIsStandard } from './utils/urlHelpers';
 import {
   bootstrapEcencyChat,
@@ -99,11 +99,10 @@ const App: React.FC = () => {
   // --- PRICE FETCHING ---
   const refreshPrices = useCallback(async () => {
     try {
-      const [exchange, internal] = await Promise.all([
-        fetchHivePrice(),
-        fetchInternalMarketPrice()
-      ]);
-      setHivePrices({ exchange, internal });
+      // Only the internal-market price is shown now (Wallet's price card); the CoinGecko
+      // exchange price lived in the removed header ticker and Wallet fetches its own.
+      const internal = await fetchInternalMarketPrice();
+      setHivePrices({ exchange: null, internal });
     } catch (e) {
       console.error("Failed to refresh prices", e);
     }

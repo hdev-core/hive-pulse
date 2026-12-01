@@ -1,7 +1,6 @@
 import React from 'react';
 import { PanelRight, LogOut, LogIn, ThumbsUp, Zap, Settings } from 'lucide-react';
 import { AccountStats, SavedAccount } from '../types';
-import { Tooltip } from './Tooltip';
 import { AccountSwitcherDropdown } from './AccountSwitcherDropdown';
 
 declare const chrome: any;
@@ -20,17 +19,20 @@ interface HeaderProps {
   onAddAccount?: () => void;
 }
 
-// One compact pill per resource. The full definition lives in the tooltip, so the header
-// stays a single row instead of the old three (price ticker, title bar, gauge deck).
+// One compact pill per resource, so the header stays a single row instead of the old three
+// (price ticker, title bar, gauge deck). The definition is a native title rather than the
+// Tooltip component: its extra "?" button per pill pushed the row past 380px for usernames
+// of about 12 characters, clipping the side-panel button.
 const StatPill: React.FC<{ icon: React.ReactNode; value: number; isLow: boolean; term: string; definition: string }> =
   ({ icon, value, isLow, term, definition }) => (
-    <Tooltip term={term} definition={definition} position="bottom">
-      <span className={`flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[11px] font-semibold border
+    <span
+      title={`${term}: ${definition}`}
+      aria-label={`${term} ${value.toFixed(0)}%`}
+      className={`flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[11px] font-semibold border cursor-help shrink-0
         ${isLow ? 'bg-red-50 border-red-200 text-red-600' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
-        {icon}
-        {value.toFixed(0)}%
-      </span>
-    </Tooltip>
+      {icon}
+      {value.toFixed(0)}%
+    </span>
   );
 
 export const Header: React.FC<HeaderProps> = ({ username, onLoginClick, onLogoutClick, onSettingsClick, settingsActive, stats, savedAccounts, activeUsername, onSwitchAccount, onRemoveAccount, onAddAccount }) => {
@@ -86,7 +88,7 @@ export const Header: React.FC<HeaderProps> = ({ username, onLoginClick, onLogout
         </div>
       )}
 
-      <div className="ml-auto flex items-center gap-1">
+      <div className="ml-auto min-w-0 flex items-center gap-1">
         {username && savedAccounts && savedAccounts.length > 0 && onSwitchAccount && onRemoveAccount && onAddAccount ? (
           <AccountSwitcherDropdown
             savedAccounts={savedAccounts}
@@ -96,9 +98,9 @@ export const Header: React.FC<HeaderProps> = ({ username, onLoginClick, onLogout
             onAddAccount={onAddAccount}
           />
         ) : username ? (
-          <div className="flex items-center gap-1 bg-slate-50 pl-2 pr-1 py-1 rounded-full border border-slate-100">
+          <div className="min-w-0 flex items-center gap-1 bg-slate-50 pl-2 pr-1 py-1 rounded-full border border-slate-100">
             <div className="w-1.5 h-1.5 bg-green-500 rounded-full animate-pulse" />
-            <span className="text-xs font-semibold text-slate-700 max-w-[90px] truncate" title={username}>
+            <span className="text-xs font-semibold text-slate-700 min-w-0 max-w-[90px] truncate" title={username}>
               @{username}
             </span>
             <button
@@ -121,7 +123,7 @@ export const Header: React.FC<HeaderProps> = ({ username, onLoginClick, onLogout
 
         <button
           onClick={onSettingsClick}
-          className={`${iconBtn} ${settingsActive ? 'text-blue-600 bg-blue-50' : 'text-slate-400 hover:text-blue-600 hover:bg-slate-100'}`}
+          className={`${iconBtn} shrink-0 ${settingsActive ? 'text-blue-600 bg-blue-50' : 'text-slate-400 hover:text-blue-600 hover:bg-slate-100'}`}
           title="Settings"
           aria-label="Settings"
         >
@@ -129,7 +131,7 @@ export const Header: React.FC<HeaderProps> = ({ username, onLoginClick, onLogout
         </button>
         <button
           onClick={openSidePanel}
-          className={`${iconBtn} text-slate-400 hover:text-blue-600 hover:bg-slate-100`}
+          className={`${iconBtn} shrink-0 text-slate-400 hover:text-blue-600 hover:bg-slate-100`}
           title="Open in Side Panel"
           aria-label="Open in Side Panel"
         >

@@ -33,14 +33,14 @@ export const AccountSwitcherDropdown: React.FC<AccountSwitcherDropdownProps> = (
   const displayName = activeUsername || savedAccounts[0]?.username || '';
 
   return (
-    <div ref={wrapperRef} className="relative">
+    <div ref={wrapperRef} className="relative min-w-0">
       <button
         onClick={() => setOpen(o => !o)}
-        className="flex items-center gap-2 bg-slate-50 px-2 py-1.5 rounded-full border border-slate-100 hover:bg-slate-100 transition-colors"
+        className="max-w-full flex items-center gap-2 bg-slate-50 px-2 py-1.5 rounded-full border border-slate-100 hover:bg-slate-100 transition-colors"
       >
-        <div className="flex items-center gap-1.5 pl-1">
-          <div className="w-1.5 h-1.5 bg-green-500 rounded-full animate-pulse" />
-          <span className="text-xs font-semibold text-slate-700 max-w-[90px] truncate" title={displayName}>
+        <div className="min-w-0 flex items-center gap-1.5 pl-1">
+          <div className="shrink-0 w-1.5 h-1.5 bg-green-500 rounded-full animate-pulse" />
+          <span className="text-xs font-semibold text-slate-700 min-w-0 max-w-[90px] truncate" title={displayName}>
             @{displayName}
           </span>
         </div>

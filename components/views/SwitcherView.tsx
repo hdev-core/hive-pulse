@@ -65,9 +65,11 @@ export const SwitcherView: React.FC<SwitcherViewProps> = ({ tabState, onSwitch, 
   const copyLink = (id: FrontendId | string) => {
     const url = getTargetUrl(id, tabState.path, ActionMode.SAME_PAGE, tabState.username,
       tabState.author, tabState.permlink, allFrontends, tabState.isHiveUrl, sourceIsStandard);
-    navigator.clipboard.writeText(url);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 1500);
+    // Only show the tick once the write succeeds; the side panel can reject it without focus.
+    navigator.clipboard.writeText(url).then(() => {
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 1500);
+    }).catch(err => console.warn('Copy link failed', err));
   };
 
   return (
@@ -132,6 +134,12 @@ export const SwitcherView: React.FC<SwitcherViewProps> = ({ tabState, onSwitch, 
           />
         ))}
       </div>
+      <p className="sr-only" aria-live="polite">{copiedId ? 'Link copied' : ''}</p>
+      {!tabState.isHiveUrl && (
+        <p className="text-[11px] text-slate-400 text-center -mt-1">
+          Open a Hive page to copy its link for any frontend.
+        </p>
+      )}
 
       {/* dApps quick links */}
       <div>

@@ -1,6 +1,8 @@
 # HivePulse 1.19.1 — store submission
 
-> **STATUS: PACKAGED AND READY TO SUBMIT.** Built 1 Dec 2026 from `develop` after PR #23
+> **STATUS: SUBMITTED TO AMO AND CWS, 1 Dec 2026, IN REVIEW.** Owner checked the unpacked build
+> in Chrome and Firefox before submitting. Both stores still showed 1.19.0 right after submission.
+> Built 1 Dec 2026 from `develop` after PR #23
 > (layout pass 2) was merged and 1.19.0 was confirmed live in both stores. Everything under
 > Verification was run, not assumed.
 

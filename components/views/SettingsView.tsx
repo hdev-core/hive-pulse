@@ -3,9 +3,10 @@ import React, { useState, useEffect, useRef } from 'react';
 import { AppSettings, FrontendId, FrontendConfig, LinkStructureConfig, HiveNotificationType } from '../../types';
 import { FrontendIcon } from '../FrontendIcon';
 import { NodeSelector } from '../NodeSelector';
+import { SettingsGroup } from '../SettingsGroup';
 import { HIVE_RPC_NODES, HIVE_ENGINE_RPC_NODES } from '../../constants';
 import { 
-  ShieldCheck, User, Activity, KeyRound, LogOut, Check, Bell, GripVertical, Grid, PlusCircle, Trash2, Server, ChevronDown
+  ShieldCheck, User, Activity, KeyRound, LogOut, Check, Bell, GripVertical, Grid, PlusCircle, Trash2, Server, ChevronDown, SlidersHorizontal
 } from 'lucide-react'; // Added GripVertical for drag handle
 
 interface SettingsViewProps {
@@ -16,10 +17,12 @@ interface SettingsViewProps {
   isLoggingIn: boolean;
   loginError: string | null;
   allFrontends: FrontendConfig[]; // New prop
+  /** Open and scroll to this group on arrival (the header's "Log in" goes to chat). */
+  focusSection?: 'chat' | null;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
-  settings, updateSettings, onLogin, onLogout, isLoggingIn, loginError, allFrontends
+  settings, updateSettings, onLogin, onLogout, isLoggingIn, loginError, allFrontends, focusSection = null
 }) => {
   const [orderedFrontends, setOrderedFrontends] = useState<FrontendConfig[]>([]);
   const dragItem = useRef<FrontendId | string | null>(null); // Updated type
@@ -202,174 +205,117 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   return (
-    <div className="flex flex-col gap-6">
-      
-      {/* Ecency Chat Config */}
-      <section className="bg-white rounded-xl border border-blue-200 p-4 shadow-sm ring-1 ring-blue-50">
-         <div className="flex items-center gap-2 mb-4 border-b border-blue-100 pb-2">
-            <ShieldCheck size={18} className="text-blue-600" />
-            <span className="font-semibold text-sm text-slate-800">Ecency Chat</span>
-         </div>
-         
-         {!settings.ecencyAccessToken ? (
-           <div className="space-y-4">
-              <div>
-                <label className="text-xs font-medium text-slate-500 mb-1 flex items-center gap-1">
-                  <User size={12} /> Hive Username
+    <div className="flex flex-col gap-3">
+
+      <SettingsGroup id="general" title="General" icon={<SlidersHorizontal size={18} className="text-slate-500" />} defaultOpen>
+                <label className="flex items-center justify-between cursor-pointer mb-3">
+                  <span className="text-sm text-slate-600">Open links in new tab</span>
+                  <input
+                    type="checkbox"
+                    checked={settings.openInNewTab}
+                    onChange={(e) => updateSettings({ openInNewTab: e.target.checked })}
+                    className="accent-emerald-500 w-4 h-4"
+                  />
                 </label>
-                <input 
-                  type="text" 
-                  placeholder="username (no @)"
-                  value={settings.ecencyUsername || ''}
-                  onChange={(e) => updateSettings({ ecencyUsername: e.target.value })}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                />
-              </div>
+                
+                <label className="flex items-center justify-between cursor-pointer mb-3">
+                  <span className="text-sm text-slate-600">Prioritize unread message badge</span>
+                  <input
+                    type="checkbox"
+                    checked={settings.overrideBadgeWithUnreadMessages}
+                    onChange={(e) => updateSettings({ overrideBadgeWithUnreadMessages: e.target.checked })}
+                    className="accent-emerald-500 w-4 h-4"
+                  />
+                </label>
 
-              {loginError && (
-                <div className="p-2 bg-red-50 text-red-600 text-xs rounded border border-red-100">
-                  {loginError}
-                </div>
-              )}
+                <label className="flex items-start justify-between cursor-pointer mb-3 gap-3">
+                  <span className="text-sm text-slate-600">
+                    Desktop popups for new messages
+                    <span className="block text-[11px] text-slate-400">
+                      Turn this off to keep the unread badge but stop the popup notifications.
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={settings.chatNotificationsEnabled !== false}
+                    onChange={(e) => updateSettings({ chatNotificationsEnabled: e.target.checked })}
+                    className="accent-emerald-500 w-4 h-4 mt-0.5 flex-shrink-0"
+                  />
+                </label>
 
-              <button
-                onClick={onLogin}
-                disabled={isLoggingIn}
-                className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white py-2.5 rounded-lg font-medium text-sm transition-all shadow-sm active:scale-95 disabled:opacity-70 disabled:cursor-not-allowed"
-              >
-                 {isLoggingIn ? <Activity size={16} className="animate-spin" /> : <KeyRound size={16} />}
-                 {isLoggingIn ? 'Verifying...' : 'Login with Keychain'}
-              </button>
-              
-              <p className="text-[10px] text-center text-slate-400">
-                 Securely signs a message. Keys never leave Keychain.
-              </p>
-           </div>
-         ) : (
-           <div className="space-y-3">
-              <div className="flex items-center justify-between bg-blue-50 p-3 rounded-lg border border-blue-100">
-                 <div className="flex items-center gap-2">
-                   <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse" />
-                   <span className="text-sm font-medium text-blue-900">Logged in as @{settings.ecencyUsername}</span>
-                 </div>
-              </div>
-              <button
-                onClick={onLogout}
-                className="w-full flex items-center justify-center gap-2 bg-white hover:bg-slate-50 text-slate-600 border border-slate-200 py-2 rounded-lg font-medium text-xs transition-colors"
-              >
-                 <LogOut size={14} /> Disconnect
-              </button>
-           </div>
-         )}
-      </section>
+                <label className="flex items-start justify-between cursor-pointer mb-3 gap-3">
+                  <span className="text-sm text-slate-600">
+                    Username hover cards
+                    <span className="block text-[11px] text-slate-400">
+                      Show reputation, account age and scam warnings when hovering an @username on Hive sites.
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={settings.usernameHoverCards !== false}
+                    onChange={(e) => updateSettings({ usernameHoverCards: e.target.checked })}
+                    className="accent-emerald-500 w-4 h-4 mt-0.5 shrink-0"
+                  />
+                </label>
 
-      {/* Notifications Section */}
-      <section className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
-        <div className="flex items-center gap-2 mb-3">
-            <Bell size={18} className="text-slate-500" />
-            <span className="font-semibold text-sm text-slate-800">Background Monitoring</span>
-        </div>
+                <label className="flex items-start justify-between gap-3 mb-3 cursor-pointer">
+                  <span className="text-sm text-slate-600">
+                    Post analyzer
+                    <span className="block text-[11px] text-slate-400">
+                      Show the SEO and AI-quotability panel while you write on supported editors. Turning this off hides it everywhere, immediately.
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={settings.postAnalyzerEnabled !== false}
+                    onChange={(e) => updateSettings({ postAnalyzerEnabled: e.target.checked })}
+                    className="accent-emerald-500 w-4 h-4 mt-0.5 shrink-0"
+                  />
+                </label>
 
-        <div className="flex items-center justify-between mb-3">
-          <span className="text-sm text-slate-600">Enable Background Polling</span>
-          <button
-            onClick={() => updateSettings({ notificationsEnabled: !settings.notificationsEnabled })}
-            className={`
-              w-11 h-6 rounded-full transition-colors relative
-              ${settings.notificationsEnabled ? 'bg-emerald-500' : 'bg-slate-200'}
-            `}
-          >
-            <div className={`
-              w-4 h-4 bg-white rounded-full absolute top-1 transition-all shadow-sm
-              ${settings.notificationsEnabled ? 'left-6' : 'left-1'}
-            `} />
-          </button>
-        </div>
-
-        {settings.notificationsEnabled && (
-          <div className="animate-in fade-in slide-in-from-top-1 duration-200 flex flex-col gap-4">
-            <div>
-              <label className="text-xs font-medium text-slate-500 uppercase mb-1 block">Check Frequency</label>
-              <select
-                value={settings.notificationInterval || 1}
-                onChange={(e) => updateSettings({ notificationInterval: Number(e.target.value) })}
-                className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
-              >
-                <option value={1}>Every 1 minute</option>
-                <option value={3}>Every 3 minutes</option>
-                <option value={5}>Every 5 minutes</option>
-                <option value={10}>Every 10 minutes</option>
-                <option value={15}>Every 15 minutes</option>
-              </select>
-              <p className="text-[10px] text-slate-400 mt-1">
-                Controls how frequently the extension checks for new chat messages and Hive notifications.
-              </p>
-            </div>
-
-            {/* Hive Notification Badge */}
-            <div className="border-t border-slate-100 pt-3">
-              <div className="flex items-center justify-between mb-2">
-                <div>
-                  <span className="text-sm text-slate-700 font-medium">Hive Notification Badge</span>
-                  <p className="text-[10px] text-slate-400 mt-0.5">Show a red badge for new blockchain events (replies, transfers, etc.)</p>
-                </div>
-                <button
-                  onClick={() => updateSettings({ hiveNotificationBadgeEnabled: !settings.hiveNotificationBadgeEnabled })}
-                  className={`w-11 h-6 rounded-full transition-colors relative flex-shrink-0 ml-3 ${settings.hiveNotificationBadgeEnabled ? 'bg-emerald-500' : 'bg-slate-200'}`}
-                >
-                  <div className={`w-4 h-4 bg-white rounded-full absolute top-1 transition-all shadow-sm ${settings.hiveNotificationBadgeEnabled ? 'left-6' : 'left-1'}`} />
-                </button>
-              </div>
-
-              {settings.hiveNotificationBadgeEnabled && (() => {
-                const allTypes: { type: HiveNotificationType; label: string }[] = [
-                  { type: HiveNotificationType.REPLY,       label: 'Replies' },
-                  { type: HiveNotificationType.MENTION,     label: 'Mentions' },
-                  { type: HiveNotificationType.FOLLOW,      label: 'Follows' },
-                  { type: HiveNotificationType.TRANSFER,    label: 'Transfers' },
-                  { type: HiveNotificationType.DELEGATIONS, label: 'Delegations' },
-                  { type: HiveNotificationType.REBLOG,      label: 'Reblogs' },
-                  { type: HiveNotificationType.VOTE,        label: 'Upvotes' },
-                ];
-                const current: HiveNotificationType[] = settings.hiveNotificationFilterTypes ?? [];
-                const toggle = (type: HiveNotificationType) => {
-                  const next = current.includes(type)
-                    ? current.filter(t => t !== type)
-                    : [...current, type];
-                  updateSettings({ hiveNotificationFilterTypes: next });
-                };
-                return (
-                  <div className="animate-in fade-in slide-in-from-top-1 duration-200">
-                    <label className="text-[10px] font-medium text-slate-500 uppercase mb-1.5 block">Alert me for</label>
-                    <div className="flex flex-wrap gap-1.5">
-                      {allTypes.map(({ type, label }) => {
-                        const active = current.includes(type);
-                        return (
-                          <button
-                            key={type}
-                            onClick={() => toggle(type)}
-                            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-all ${
-                              active
-                                ? 'bg-slate-800 text-white border-slate-800'
-                                : 'bg-white text-slate-500 border-slate-200 hover:border-slate-400'
-                            }`}
-                          >
-                            {label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <p className="text-[10px] text-slate-400 mt-1.5">Upvotes are noisy — disable to avoid frequent alerts.</p>
+                <div className="flex items-center justify-between mb-3">
+                  <span className="text-sm text-slate-600">Extension Badge Metric</span>
+                  <div className="flex bg-slate-200 rounded p-0.5">
+                    <button
+                      onClick={() => updateSettings({ badgeMetric: 'VP' })}
+                      className={`px-3 py-1 text-[10px] font-bold rounded transition-all ${settings.badgeMetric === 'VP' ? 'bg-white shadow-sm text-slate-800' : 'text-slate-500'}`}
+                    >VP</button>
+                    <button
+                      onClick={() => updateSettings({ badgeMetric: 'RC' })}
+                      className={`px-3 py-1 text-[10px] font-bold rounded transition-all ${settings.badgeMetric === 'RC' ? 'bg-white shadow-sm text-slate-800' : 'text-slate-500'}`}
+                    >RC</button>
                   </div>
-                );
-              })()}
-            </div>
-          </div>
-        )}
-      </section>
-      
-            {/* Auto Redirect Section */}
-            <section className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+                </div>
+
+                <div className="flex items-center justify-between mb-3">
+                  <div className="flex flex-col">
+                    <span className="text-sm text-slate-600">On-Page Overlay</span>
+                    <span className="text-[10px] text-slate-400">Floating badge shown on Hive sites</span>
+                  </div>
+                  <div className="flex bg-slate-200 rounded p-0.5">
+                    {(['RC', 'VP', 'both', 'off'] as const).map(opt => (
+                      <button
+                        key={opt}
+                        onClick={() => updateSettings({ overlayMetric: opt })}
+                        className={`px-2.5 py-1 text-[10px] font-bold rounded transition-all capitalize ${
+                          (settings.overlayMetric ?? 'RC') === opt ? 'bg-white shadow-sm text-slate-800' : 'text-slate-500'
+                        }`}
+                      >{opt === 'both' ? 'Both' : opt === 'off' ? 'Off' : opt}</button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Show saved RC user in settings */}
+                <div className="flex items-center justify-between border-t border-slate-100 pt-3">
+                   <span className="text-sm text-slate-600">Monitored User</span>
+                   <span className="text-xs font-mono text-slate-500 bg-slate-100 px-2 py-1 rounded">
+                     {settings.rcUser || 'None'}
+                   </span>
+                </div>
+      </SettingsGroup>
+
+      <SettingsGroup id="frontends" title="Frontends" icon={<Grid size={18} className="text-slate-500" />}>
+            <div className="pt-4 mt-4 border-t border-slate-100 first:pt-0 first:mt-0 first:border-t-0">
               <div className="flex items-center justify-between mb-4">
                 <div className="flex flex-col">
                   <span className="font-semibold text-sm text-slate-800">Auto-Redirect</span>
@@ -415,10 +361,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 </div>
               )}
-            </section>
-      
-            {/* Custom Frontends Section */}
-            <section className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            </div>
+            <div className="pt-4 mt-4 border-t border-slate-100 first:pt-0 first:mt-0 first:border-t-0">
               <div className="flex items-center gap-2 mb-3">
                 <PlusCircle size={18} className="text-slate-500" />
                 <span className="font-semibold text-sm text-slate-800">Custom Frontends</span>
@@ -582,9 +526,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 </>
               )}
-            </section>
-      
-            {/* Frontend Display Order Section */}      <section className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            </div>
+            <div className="pt-4 mt-4 border-t border-slate-100 first:pt-0 first:mt-0 first:border-t-0">
         <button
           onClick={() => setIsFrontendOrderOpen(o => !o)}
           className="flex items-center justify-between w-full"
@@ -639,14 +582,164 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           ))}
         </div>
         </>)}
-      </section>
+            </div>
+      </SettingsGroup>
 
-      {/* Node Settings */}
-      <section className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
-        <div className="flex items-center gap-2 mb-3">
-          <Server size={18} className="text-slate-500" />
-          <span className="font-semibold text-sm text-slate-800">Node Settings</span>
+      <SettingsGroup id="notifications" title="Background Monitoring" icon={<Bell size={18} className="text-slate-500" />}>
+
+        <div className="flex items-center justify-between mb-3">
+          <span className="text-sm text-slate-600">Enable Background Polling</span>
+          <button
+            onClick={() => updateSettings({ notificationsEnabled: !settings.notificationsEnabled })}
+            className={`
+              w-11 h-6 rounded-full transition-colors relative
+              ${settings.notificationsEnabled ? 'bg-emerald-500' : 'bg-slate-200'}
+            `}
+          >
+            <div className={`
+              w-4 h-4 bg-white rounded-full absolute top-1 transition-all shadow-sm
+              ${settings.notificationsEnabled ? 'left-6' : 'left-1'}
+            `} />
+          </button>
         </div>
+
+        {settings.notificationsEnabled && (
+          <div className="animate-in fade-in slide-in-from-top-1 duration-200 flex flex-col gap-4">
+            <div>
+              <label className="text-xs font-medium text-slate-500 uppercase mb-1 block">Check Frequency</label>
+              <select
+                value={settings.notificationInterval || 1}
+                onChange={(e) => updateSettings({ notificationInterval: Number(e.target.value) })}
+                className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
+              >
+                <option value={1}>Every 1 minute</option>
+                <option value={3}>Every 3 minutes</option>
+                <option value={5}>Every 5 minutes</option>
+                <option value={10}>Every 10 minutes</option>
+                <option value={15}>Every 15 minutes</option>
+              </select>
+              <p className="text-[10px] text-slate-400 mt-1">
+                Controls how frequently the extension checks for new chat messages and Hive notifications.
+              </p>
+            </div>
+
+            {/* Hive Notification Badge */}
+            <div className="border-t border-slate-100 pt-3">
+              <div className="flex items-center justify-between mb-2">
+                <div>
+                  <span className="text-sm text-slate-700 font-medium">Hive Notification Badge</span>
+                  <p className="text-[10px] text-slate-400 mt-0.5">Show a red badge for new blockchain events (replies, transfers, etc.)</p>
+                </div>
+                <button
+                  onClick={() => updateSettings({ hiveNotificationBadgeEnabled: !settings.hiveNotificationBadgeEnabled })}
+                  className={`w-11 h-6 rounded-full transition-colors relative flex-shrink-0 ml-3 ${settings.hiveNotificationBadgeEnabled ? 'bg-emerald-500' : 'bg-slate-200'}`}
+                >
+                  <div className={`w-4 h-4 bg-white rounded-full absolute top-1 transition-all shadow-sm ${settings.hiveNotificationBadgeEnabled ? 'left-6' : 'left-1'}`} />
+                </button>
+              </div>
+
+              {settings.hiveNotificationBadgeEnabled && (() => {
+                const allTypes: { type: HiveNotificationType; label: string }[] = [
+                  { type: HiveNotificationType.REPLY,       label: 'Replies' },
+                  { type: HiveNotificationType.MENTION,     label: 'Mentions' },
+                  { type: HiveNotificationType.FOLLOW,      label: 'Follows' },
+                  { type: HiveNotificationType.TRANSFER,    label: 'Transfers' },
+                  { type: HiveNotificationType.DELEGATIONS, label: 'Delegations' },
+                  { type: HiveNotificationType.REBLOG,      label: 'Reblogs' },
+                  { type: HiveNotificationType.VOTE,        label: 'Upvotes' },
+                ];
+                const current: HiveNotificationType[] = settings.hiveNotificationFilterTypes ?? [];
+                const toggle = (type: HiveNotificationType) => {
+                  const next = current.includes(type)
+                    ? current.filter(t => t !== type)
+                    : [...current, type];
+                  updateSettings({ hiveNotificationFilterTypes: next });
+                };
+                return (
+                  <div className="animate-in fade-in slide-in-from-top-1 duration-200">
+                    <label className="text-[10px] font-medium text-slate-500 uppercase mb-1.5 block">Alert me for</label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {allTypes.map(({ type, label }) => {
+                        const active = current.includes(type);
+                        return (
+                          <button
+                            key={type}
+                            onClick={() => toggle(type)}
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-all ${
+                              active
+                                ? 'bg-slate-800 text-white border-slate-800'
+                                : 'bg-white text-slate-500 border-slate-200 hover:border-slate-400'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-[10px] text-slate-400 mt-1.5">Upvotes are noisy — disable to avoid frequent alerts.</p>
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
+        )}
+      </SettingsGroup>
+
+      <SettingsGroup id="chat" title="Ecency Chat" icon={<ShieldCheck size={18} className="text-blue-600" />} focus={focusSection === 'chat'}>
+         
+         {!settings.ecencyAccessToken ? (
+           <div className="space-y-4">
+              <div>
+                <label className="text-xs font-medium text-slate-500 mb-1 flex items-center gap-1">
+                  <User size={12} /> Hive Username
+                </label>
+                <input 
+                  type="text" 
+                  placeholder="username (no @)"
+                  value={settings.ecencyUsername || ''}
+                  onChange={(e) => updateSettings({ ecencyUsername: e.target.value })}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                />
+              </div>
+
+              {loginError && (
+                <div className="p-2 bg-red-50 text-red-600 text-xs rounded border border-red-100">
+                  {loginError}
+                </div>
+              )}
+
+              <button
+                onClick={onLogin}
+                disabled={isLoggingIn}
+                className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white py-2.5 rounded-lg font-medium text-sm transition-all shadow-sm active:scale-95 disabled:opacity-70 disabled:cursor-not-allowed"
+              >
+                 {isLoggingIn ? <Activity size={16} className="animate-spin" /> : <KeyRound size={16} />}
+                 {isLoggingIn ? 'Verifying...' : 'Login with Keychain'}
+              </button>
+              
+              <p className="text-[10px] text-center text-slate-400">
+                 Securely signs a message. Keys never leave Keychain.
+              </p>
+           </div>
+         ) : (
+           <div className="space-y-3">
+              <div className="flex items-center justify-between bg-blue-50 p-3 rounded-lg border border-blue-100">
+                 <div className="flex items-center gap-2">
+                   <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse" />
+                   <span className="text-sm font-medium text-blue-900">Logged in as @{settings.ecencyUsername}</span>
+                 </div>
+              </div>
+              <button
+                onClick={onLogout}
+                className="w-full flex items-center justify-center gap-2 bg-white hover:bg-slate-50 text-slate-600 border border-slate-200 py-2 rounded-lg font-medium text-xs transition-colors"
+              >
+                 <LogOut size={14} /> Disconnect
+              </button>
+           </div>
+         )}
+      </SettingsGroup>
+
+      <SettingsGroup id="nodes" title="Node Settings" icon={<Server size={18} className="text-slate-500" />}>
 
         <div className="space-y-4">
           <div>
@@ -693,116 +786,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
           </div>
         </div>
-      </section>
+      </SettingsGroup>
 
-      {/* General Behavior */}
-      <section className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
-        <span className="font-semibold text-sm text-slate-800 block mb-3">General Behavior</span>
-                <label className="flex items-center justify-between cursor-pointer mb-3">
-                  <span className="text-sm text-slate-600">Open links in new tab</span>
-                  <input
-                    type="checkbox"
-                    checked={settings.openInNewTab}
-                    onChange={(e) => updateSettings({ openInNewTab: e.target.checked })}
-                    className="accent-emerald-500 w-4 h-4"
-                  />
-                </label>
-                
-                <label className="flex items-center justify-between cursor-pointer mb-3">
-                  <span className="text-sm text-slate-600">Prioritize unread message badge</span>
-                  <input
-                    type="checkbox"
-                    checked={settings.overrideBadgeWithUnreadMessages}
-                    onChange={(e) => updateSettings({ overrideBadgeWithUnreadMessages: e.target.checked })}
-                    className="accent-emerald-500 w-4 h-4"
-                  />
-                </label>
-
-                <label className="flex items-start justify-between cursor-pointer mb-3 gap-3">
-                  <span className="text-sm text-slate-600">
-                    Desktop popups for new messages
-                    <span className="block text-[11px] text-slate-400">
-                      Turn this off to keep the unread badge but stop the popup notifications.
-                    </span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={settings.chatNotificationsEnabled !== false}
-                    onChange={(e) => updateSettings({ chatNotificationsEnabled: e.target.checked })}
-                    className="accent-emerald-500 w-4 h-4 mt-0.5 flex-shrink-0"
-                  />
-                </label>
-
-                <label className="flex items-start justify-between cursor-pointer mb-3 gap-3">
-                  <span className="text-sm text-slate-600">
-                    Username hover cards
-                    <span className="block text-[11px] text-slate-400">
-                      Show reputation, account age and scam warnings when hovering an @username on Hive sites.
-                    </span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={settings.usernameHoverCards !== false}
-                    onChange={(e) => updateSettings({ usernameHoverCards: e.target.checked })}
-                    className="accent-emerald-500 w-4 h-4 mt-0.5 shrink-0"
-                  />
-                </label>
-
-                <label className="flex items-start justify-between gap-3 mb-3 cursor-pointer">
-                  <span className="text-sm text-slate-600">
-                    Post analyzer
-                    <span className="block text-[11px] text-slate-400">
-                      Show the SEO and AI-quotability panel while you write on supported editors. Turning this off hides it everywhere, immediately.
-                    </span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={settings.postAnalyzerEnabled !== false}
-                    onChange={(e) => updateSettings({ postAnalyzerEnabled: e.target.checked })}
-                    className="accent-emerald-500 w-4 h-4 mt-0.5 shrink-0"
-                  />
-                </label>
-
-                <div className="flex items-center justify-between mb-3">
-                  <span className="text-sm text-slate-600">Extension Badge Metric</span>
-                  <div className="flex bg-slate-200 rounded p-0.5">
-                    <button
-                      onClick={() => updateSettings({ badgeMetric: 'VP' })}
-                      className={`px-3 py-1 text-[10px] font-bold rounded transition-all ${settings.badgeMetric === 'VP' ? 'bg-white shadow-sm text-slate-800' : 'text-slate-500'}`}
-                    >VP</button>
-                    <button
-                      onClick={() => updateSettings({ badgeMetric: 'RC' })}
-                      className={`px-3 py-1 text-[10px] font-bold rounded transition-all ${settings.badgeMetric === 'RC' ? 'bg-white shadow-sm text-slate-800' : 'text-slate-500'}`}
-                    >RC</button>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex flex-col">
-                    <span className="text-sm text-slate-600">On-Page Overlay</span>
-                    <span className="text-[10px] text-slate-400">Floating badge shown on Hive sites</span>
-                  </div>
-                  <div className="flex bg-slate-200 rounded p-0.5">
-                    {(['RC', 'VP', 'both', 'off'] as const).map(opt => (
-                      <button
-                        key={opt}
-                        onClick={() => updateSettings({ overlayMetric: opt })}
-                        className={`px-2.5 py-1 text-[10px] font-bold rounded transition-all capitalize ${
-                          (settings.overlayMetric ?? 'RC') === opt ? 'bg-white shadow-sm text-slate-800' : 'text-slate-500'
-                        }`}
-                      >{opt === 'both' ? 'Both' : opt === 'off' ? 'Off' : opt}</button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Show saved RC user in settings */}
-                <div className="flex items-center justify-between border-t border-slate-100 pt-3">
-                   <span className="text-sm text-slate-600">Monitored User</span>
-                   <span className="text-xs font-mono text-slate-500 bg-slate-100 px-2 py-1 rounded">
-                     {settings.rcUser || 'None'}
-                   </span>
-                </div>
-      </section>
 
       <p className="text-center text-[10px] text-slate-400 pb-2">
         HivePulse v{typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : '1.9.0'}

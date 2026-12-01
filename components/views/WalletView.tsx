@@ -14,6 +14,8 @@ import { UnstakingStatus } from '../UnstakingStatus';
 import { RcBudget } from '../RcBudget';
 import { HiveProofCard } from '../HiveProofCard';
 
+type WalletSection = 'send' | 'stake' | 'he' | 'rc' | 'history' | 'share';
+
 interface WalletViewProps {
   settings: AppSettings;
   updateSettings: (s: Partial<AppSettings>) => void;
@@ -30,16 +32,15 @@ export const WalletView: React.FC<WalletViewProps> = ({ settings, updateSettings
   const [error, setError] = useState<string | null>(null);
 
   // Scroll targets + focus signal for the "act on this asset" pills in PortfolioCard.
-  const sendRef  = useRef<HTMLDivElement>(null);
-  const stakeRef = useRef<HTMLDivElement>(null);
-  const heRef    = useRef<HTMLDivElement>(null);
+  const sectionsRef = useRef<HTMLDivElement>(null);
+  const [section, setSection] = useState<WalletSection>('send');
   const [actionFocus, setActionFocus] = useState<(PortfolioActionRequest & { nonce: number }) | null>(null);
 
   const handlePortfolioAction = (req: PortfolioActionRequest) => {
     setActionFocus({ ...req, nonce: (actionFocus?.nonce ?? 0) + 1 });
-    const ref = req.target === 'send' ? sendRef : req.target === 'stake' ? stakeRef : heRef;
+    setSection(req.target);
     // Let the form apply its tab/currency change first, then scroll it into view.
-    setTimeout(() => ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+    setTimeout(() => sectionsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
   };
 
   useEffect(() => {
@@ -185,134 +186,171 @@ export const WalletView: React.FC<WalletViewProps> = ({ settings, updateSettings
     await refreshStats();
   };
 
+  // The wallet's tools sit behind one tab strip instead of a 6.7-screen stack: balances
+  // first, each tool one tap away. Panels stay mounted (only hidden) so a half-filled form
+  // survives a tab switch and the portfolio pills can still drive the forms.
+  const sections: { key: WalletSection; label: string }[] = [
+    ...(isOwnAccount && stats?.balances ? [
+      { key: 'send' as const,  label: 'Send' },
+      { key: 'stake' as const, label: 'Stake' },
+    ] : []),
+    ...(isOwnAccount && stats?.username ? [{ key: 'he' as const, label: 'Tokens' }] : []),
+    { key: 'rc', label: 'RC' },
+    { key: 'history', label: 'History' },
+    ...(prices ? [{ key: 'share' as const, label: 'Share' }] : []),
+  ];
+  const activeSection = sections.some(t => t.key === section) ? section : sections[0].key;
+  const panel = (key: WalletSection) => ({
+    id: `wallet-panel-${key}`,
+    role: 'tabpanel' as const,
+    'aria-labelledby': `wallet-tab-${key}`,
+    hidden: activeSection !== key,
+  });
+
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3">
       <OnboardingBanner />
-      {prices ? (
-        <div className="flex items-center justify-center gap-6 py-4 bg-white rounded-lg border border-slate-200 shadow-sm">
-          <div className="flex flex-col items-center gap-1">
-            <span className="text-xs font-bold text-red-600">HIVE</span>
-            <span className="text-lg font-bold text-slate-700">${prices.hive.toFixed(3)}</span>
-          </div>
-          <div className="w-px h-8 bg-slate-200" />
-          <div className="flex flex-col items-center gap-1">
-            <span className="text-xs font-bold text-green-600">HBD</span>
-            <span className="text-lg font-bold text-slate-700">${prices.hbd.toFixed(3)}</span>
-          </div>
-          {internalPrice != null && (
-            <>
-              <div className="w-px h-8 bg-slate-200" />
-              <div className="flex flex-col items-center gap-1" title="HIVE price on Hive's internal market, in HBD">
-                <span className="text-xs font-bold text-blue-600">HIVE internal</span>
-                <span className="text-lg font-bold text-slate-700">{internalPrice.toFixed(3)} HBD</span>
-              </div>
-            </>
-          )}
-        </div>
-      ) : (
-        <div className="flex items-center justify-center py-4 bg-white rounded-lg border border-slate-200 shadow-sm text-slate-400 text-xs">Loading market data...</div>
-      )}
 
-      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm flex flex-col gap-4">
-        <form onSubmit={handleFetch} className="flex gap-2">
-          <div className="relative flex-1">
-            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">@</span>
-            <input
-              type="text"
-              value={username}
-              onChange={e => setUsername(e.target.value)}
-              placeholder="username"
-              className="w-full pl-7 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
-            />
-          </div>
-          <button type="submit" disabled={loading} className="bg-slate-800 text-white p-2 rounded-lg hover:bg-slate-700 disabled:opacity-50 transition-colors">
-            <Search size={18} />
-          </button>
-        </form>
-
-        {loading && <div className="py-8 flex justify-center"><Activity className="animate-spin text-slate-300" size={32} /></div>}
-        {error && <div className="py-4 text-center text-sm text-red-500 bg-red-50 rounded-lg border border-red-100">{error}</div>}
-
-        {!loading && stats && stats.balances && prices && (
-          <PortfolioCard
-            balances={stats.balances}
-            hivePrice={prices.hive}
-            hbdPrice={prices.hbd}
-            username={stats.username}
-            heRpcNode={settings.heRpcNode}
-            hiveRpcNode={settings.hiveRpcNode}
-            onClaimRewards={isOwnAccount ? handleClaimRewards : undefined}
-            onClaimInterest={isOwnAccount ? handleClaimInterest : undefined}
-            onAction={isOwnAccount ? handlePortfolioAction : undefined}
-            refreshKey={refreshKey}
-          />
-        )}
-
-        {!loading && !stats && !error && (
-          <div className="text-center py-6 text-slate-400 text-sm">{settings.rcUser ? 'Loading saved user...' : 'Enter a Hive username to view wallet.'}</div>
+      <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-white rounded-lg border border-slate-200 text-[11px] text-slate-500" aria-label="Market prices">
+        {prices ? (
+          <>
+            <span><b className="text-red-600">HIVE</b> ${prices.hive.toFixed(3)}</span>
+            <span><b className="text-green-600">HBD</b> ${prices.hbd.toFixed(3)}</span>
+            {internalPrice != null && (
+              <span title="HIVE price on Hive's internal market, in HBD">
+                <b className="text-blue-600">Internal</b> {internalPrice.toFixed(3)} HBD
+              </span>
+            )}
+          </>
+        ) : (
+          <span className="mx-auto text-slate-400">Loading market data...</span>
         )}
       </div>
 
-      {/* RC Budget — shown whenever stats are loaded */}
-      {!loading && stats && <RcBudget stats={stats} settings={settings} />}
+      <form onSubmit={handleFetch} className="flex gap-2">
+        <div className="relative flex-1">
+          <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm">@</span>
+          <input
+            type="text"
+            value={username}
+            onChange={e => setUsername(e.target.value)}
+            placeholder="username"
+            aria-label="Hive username to view"
+            className="w-full pl-6 pr-3 py-1.5 bg-white border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+          />
+        </div>
+        <button type="submit" disabled={loading} aria-label="View wallet" className="bg-slate-800 text-white px-2.5 rounded-lg hover:bg-slate-700 disabled:opacity-50 transition-colors">
+          <Search size={16} />
+        </button>
+      </form>
 
-      {/* Balance history chart — read-only, any loaded account */}
-      {!loading && stats?.username && (
-        <PortfolioHistoryChart username={stats.username} settings={settings} />
+      {loading && <div className="py-8 flex justify-center"><Activity className="animate-spin text-slate-300" size={32} /></div>}
+      {error && <div className="py-4 text-center text-sm text-red-500 bg-red-50 rounded-lg border border-red-100">{error}</div>}
+
+      {!loading && stats && stats.balances && prices && (
+        <PortfolioCard
+          balances={stats.balances}
+          hivePrice={prices.hive}
+          hbdPrice={prices.hbd}
+          username={stats.username}
+          heRpcNode={settings.heRpcNode}
+          hiveRpcNode={settings.hiveRpcNode}
+          onClaimRewards={isOwnAccount ? handleClaimRewards : undefined}
+          onClaimInterest={isOwnAccount ? handleClaimInterest : undefined}
+          onAction={isOwnAccount ? handlePortfolioAction : undefined}
+          refreshKey={refreshKey}
+        />
       )}
 
-      {/* Shareable proof card — shown when stats + prices are ready */}
-      {!loading && stats && prices && (
-        <HiveProofCard stats={stats} prices={prices} settings={settings} />
+      {!loading && !stats && !error && (
+        <div className="text-center py-6 text-slate-400 text-sm">{settings.rcUser ? 'Loading saved user...' : 'Enter a Hive username to view wallet.'}</div>
       )}
 
-      {/* Anything currently powering down / unstaking — own account only (cancel needs signing) */}
+      {/* Anything currently powering down / unstaking — own account only (cancel needs signing).
+          Outside the tabs because it only renders while something is actually unwinding. */}
       {isOwnAccount && stats?.username && (
         <UnstakingStatus username={stats.username} settings={settings} onSuccess={handleActionSuccess} refreshKey={refreshKey} />
       )}
 
-      {/* Send / Receive / History — only shown for own account */}
-      {isOwnAccount && stats?.balances && (
-        <div ref={sendRef} className="scroll-mt-2">
-          <SendForm
-            username={stats.username}
-            balances={{ hive: stats.balances.hive, hbd: stats.balances.hbd }}
-            settings={settings}
-            onSuccess={handleActionSuccess}
-            focusSignal={actionFocus?.target === 'send' ? { currency: actionFocus.sendCurrency, nonce: actionFocus.nonce } : undefined}
-          />
-        </div>
-      )}
+      {!loading && stats && (
+        <div ref={sectionsRef} className="flex flex-col gap-2 scroll-mt-2">
+          <div role="tablist" aria-label="Wallet tools" className="flex gap-1 p-1 bg-slate-100 rounded-lg">
+            {sections.map(t => (
+              <button
+                key={t.key}
+                id={`wallet-tab-${t.key}`}
+                role="tab"
+                type="button"
+                aria-selected={activeSection === t.key}
+                aria-controls={`wallet-panel-${t.key}`}
+                onClick={() => setSection(t.key)}
+                className={`flex-1 py-1 text-[11px] font-semibold rounded-md transition-colors ${
+                  activeSection === t.key ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
 
-      {/* Power Up / Power Down / Delegate / Savings — only shown for own account */}
-      {isOwnAccount && stats?.balances && (
-        <div ref={stakeRef} className="scroll-mt-2">
-          <StakeForm
-            username={stats.username}
-            balances={{
-              hive: stats.balances.hive,
-              hbd: stats.balances.hbd,
-              hivepower: stats.balances.hivepower,
-              savingsHive: stats.balances.savingsHive,
-              savingsHbd: stats.balances.savingsHbd,
-            }}
-            settings={settings}
-            onSuccess={handleActionSuccess}
-            focusSignal={actionFocus?.target === 'stake' ? { tab: actionFocus.stakeTab, nonce: actionFocus.nonce } : undefined}
-          />
-        </div>
-      )}
+          {isOwnAccount && stats.balances && (
+            <div {...panel('send')}>
+              <SendForm
+                username={stats.username}
+                balances={{ hive: stats.balances.hive, hbd: stats.balances.hbd }}
+                settings={settings}
+                onSuccess={handleActionSuccess}
+                focusSignal={actionFocus?.target === 'send' ? { currency: actionFocus.sendCurrency, nonce: actionFocus.nonce } : undefined}
+              />
+            </div>
+          )}
 
-      {/* Hive-Engine token actions (send / stake / unstake) — own account only */}
-      {isOwnAccount && stats?.username && (
-        <div ref={heRef} className="scroll-mt-2">
-          <HiveEngineActions
-            username={stats.username}
-            settings={settings}
-            onSuccess={handleActionSuccess}
-            refreshKey={refreshKey}
-            focusSignal={actionFocus?.target === 'he' ? { tab: actionFocus.heTab, symbol: actionFocus.heSymbol, nonce: actionFocus.nonce } : undefined}
-          />
+          {isOwnAccount && stats.balances && (
+            <div {...panel('stake')}>
+              <StakeForm
+                username={stats.username}
+                balances={{
+                  hive: stats.balances.hive,
+                  hbd: stats.balances.hbd,
+                  hivepower: stats.balances.hivepower,
+                  savingsHive: stats.balances.savingsHive,
+                  savingsHbd: stats.balances.savingsHbd,
+                }}
+                settings={settings}
+                onSuccess={handleActionSuccess}
+                focusSignal={actionFocus?.target === 'stake' ? { tab: actionFocus.stakeTab, nonce: actionFocus.nonce } : undefined}
+              />
+            </div>
+          )}
+
+          {isOwnAccount && stats.username && (
+            <div {...panel('he')}>
+              <HiveEngineActions
+                username={stats.username}
+                settings={settings}
+                onSuccess={handleActionSuccess}
+                refreshKey={refreshKey}
+                focusSignal={actionFocus?.target === 'he' ? { tab: actionFocus.heTab, symbol: actionFocus.heSymbol, nonce: actionFocus.nonce } : undefined}
+                emptyText="No Hive-Engine tokens on this account."
+              />
+            </div>
+          )}
+
+          <div {...panel('rc')}>
+            <RcBudget stats={stats} settings={settings} />
+          </div>
+
+          {stats.username && (
+            <div {...panel('history')}>
+              <PortfolioHistoryChart username={stats.username} settings={settings} />
+            </div>
+          )}
+
+          {prices && (
+            <div {...panel('share')}>
+              <HiveProofCard stats={stats} prices={prices} settings={settings} />
+            </div>
+          )}
         </div>
       )}
 

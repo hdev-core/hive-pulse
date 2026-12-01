@@ -232,4 +232,4 @@ A custom Vite plugin (`copy-assets`) copies `manifest.json`, `icon.svg`, `icon.p
 - `utils/urlHelpers.ts` — URL parsing and frontend-switching logic
 - `constants.ts` — Frontend configs (`FRONTENDS`), dApp listings (`DAPPS`), regex patterns
 - `types.ts` — Central TypeScript interfaces and enums
-- `components/views/` — Functional tab views: Switcher (with per-frontend copy-link, formerly the Share tab), Chat, Stats, Wallet, Trending, Settings (opened from the header gear)
+- `components/views/` — Functional tab views: Switcher (with per-frontend copy-link, formerly the Share tab), Chat, Stats (the Pulse; scrolls with the page), Wallet (tools behind one tab strip), Trending (the Feed), Settings (collapsible SettingsGroup cards, opened from the header gear)

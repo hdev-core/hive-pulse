@@ -18,6 +18,8 @@ interface HiveEngineActionsProps {
   onSuccess?: () => void;
   focusSignal?: { tab?: Tab; symbol?: string; nonce: number };
   refreshKey?: number;
+  /** Shown instead of rendering nothing when the account holds no tokens (Wallet tab panel). */
+  emptyText?: string;
 }
 
 const TABS: { key: Tab; label: string; icon: React.ReactNode }[] = [
@@ -26,7 +28,7 @@ const TABS: { key: Tab; label: string; icon: React.ReactNode }[] = [
   { key: 'unstake', label: 'Unstake', icon: <ArrowDownCircle size={13} /> },
 ];
 
-export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, settings, onSuccess, focusSignal, refreshKey }) => {
+export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, settings, onSuccess, focusSignal, refreshKey, emptyText }) => {
   const [holdings, setHoldings] = useState<HiveEngineHolding[]>([]);
   const [loading, setLoading]   = useState(true);
   const [symbol, setSymbol]     = useState('');
@@ -161,7 +163,11 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
       </div>
     );
   }
-  if (holdings.length === 0) return null;
+  if (holdings.length === 0) {
+    return emptyText
+      ? <div className="bg-white rounded-xl border border-slate-200 p-4 text-center text-xs text-slate-400">{emptyText}</div>
+      : null;
+  }
 
   const submitLabel = tab === 'send' ? 'Send Token' : tab === 'stake' ? 'Stake Token' : 'Unstake Token';
   const submitDisabled = busy || !selected || isNaN(parsed) || parsed <= 0 ||

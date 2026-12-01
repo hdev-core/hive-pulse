@@ -204,7 +204,7 @@ export const NotificationList: React.FC<NotificationListProps> = ({ username, se
   const financeGenerationRef = useRef(0);
   const financeFetchedRef                           = useRef(false);
 
-  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const sentinelRef        = useRef<HTMLDivElement>(null);
   const autoLoadCountRef   = useRef(0);
 
   const loadNotifications = useCallback(async (isInitial = true) => {
@@ -327,14 +327,29 @@ export const NotificationList: React.FC<NotificationListProps> = ({ username, se
     setRefreshNonce(n => n + 1);
   }, []);
 
-  const handleScroll = () => {
+  // Infinite scroll. The list used to be its own 380px scroll box inside the popup's
+  // scrolling page, which showed two scrollbars and trapped the mouse wheel. Now the page is
+  // the only scroller and a sentinel under the last row asks for the next page; root null
+  // still works because intersection is clipped by every scrolling ancestor.
+  const loadMoreIfReady = useRef<() => void>(() => {});
+  loadMoreIfReady.current = () => {
     // Account-history tabs page through a different source; firing the bridge fetch here
     // would round-trip on every scroll and add nothing to the list.
     if (activeFilter === 'finance' || activeFilter === 'market') return;
-    if (!scrollContainerRef.current || loading || loadingMore || !hasMore) return;
-    const { scrollTop, scrollHeight, clientHeight } = scrollContainerRef.current;
-    if (scrollTop + clientHeight >= scrollHeight - 20) loadNotifications(false);
+    if (loading || loadingMore || !hasMore) return;
+    loadNotifications(false);
   };
+  // No dependency list on purpose: re-observing after every render makes the observer report
+  // again, so a sentinel still on screen after a short page keeps loading until it is not.
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el) return;
+    const io = new IntersectionObserver(entries => {
+      if (entries.some(e => e.isIntersecting)) loadMoreIfReady.current();
+    }, { rootMargin: '0px 0px 120px 0px' });
+    io.observe(el);
+    return () => io.disconnect();
+  });
 
   // Account history renders transfers better than bridge does (both directions, memo),
   // so bridge transfers are suppressed once history covers them. "Covers" has to mean
@@ -407,7 +422,9 @@ export const NotificationList: React.FC<NotificationListProps> = ({ username, se
   if (!username) return null;
 
   return (
-    <div className="flex flex-col bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+    // overflow-clip, not overflow-hidden: hidden makes the card a scroll container, and the
+    // sticky date headers would then stick to the card instead of the popup's page.
+    <div className="flex flex-col bg-white rounded-xl border border-slate-200 shadow-sm overflow-clip">
       {/* Header */}
       <div className="flex items-center justify-between px-3 pt-3 pb-2 border-b border-slate-100">
         <div className="flex items-center gap-2">
@@ -470,11 +487,7 @@ export const NotificationList: React.FC<NotificationListProps> = ({ username, se
       </div>
 
       {/* List */}
-      <div
-        ref={scrollContainerRef}
-        onScroll={handleScroll}
-        className="flex flex-col max-h-[380px] overflow-y-auto"
-      >
+      <div className="flex flex-col">
         {(loading || financeLoading) && visible.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-2 py-10 text-slate-400">
             <Loader size={20} className="animate-spin opacity-40" />
@@ -528,8 +541,9 @@ export const NotificationList: React.FC<NotificationListProps> = ({ username, se
           <>
             {groups.map(group => (
               <div key={group.label}>
-                {/* Date group header */}
-                <div className="sticky top-0 z-10 flex items-center gap-2 px-3 py-1.5 bg-slate-50/90 backdrop-blur-sm border-b border-slate-100">
+                {/* Date group header. -top-4 cancels the page's p-4: sticky offsets count from the
+                    scroller's content edge, so top-0 left a 16px strip of rows showing above it. */}
+                <div className="sticky -top-4 z-10 flex items-center gap-2 px-3 py-1.5 bg-slate-50/90 backdrop-blur-sm border-b border-slate-100">
                   <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{group.label}</span>
                   <span className="text-[10px] text-slate-300 font-medium">{group.items.length}</span>
                 </div>
@@ -561,6 +575,8 @@ export const NotificationList: React.FC<NotificationListProps> = ({ username, se
                 </button>
               </div>
             )}
+
+            <div ref={sentinelRef} aria-hidden="true" />
 
             {/* Load more — Finance and Market paginate account history; the rest paginate bridge */}
             {usesAccountHistory ? (

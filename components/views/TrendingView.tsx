@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Sparkles, RefreshCw, Loader, ExternalLink, Users, MessageSquare, ThumbsUp } from 'lucide-react';
+import { RefreshCw, Loader, ExternalLink, Users, MessageSquare, ThumbsUp } from 'lucide-react';
 import { AppSettings, TrendingPost, TrendingCommunity, ActionMode } from '../../types';
 import { getTargetUrl, frontendIsStandard } from '../../utils/urlHelpers';
 
@@ -134,61 +134,52 @@ export const TrendingView: React.FC<TrendingViewProps> = ({ settings, allFronten
 
   return (
     <div className="flex flex-col gap-3">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <div className="bg-orange-100 rounded-lg p-1.5">
-            <Sparkles size={14} className="text-orange-600" />
-          </div>
-          <h2 className="text-sm font-bold text-slate-800">Hive Feed</h2>
+      {/* One control row: what to list, how to sort it, refresh. This used to be a title
+          row, a Posts/Communities toggle and a row of four sort chips stacked up -- about
+          a quarter of the popup before the first post. */}
+      <div className="flex items-center gap-1.5">
+        <div className="flex flex-1 bg-slate-100 rounded-lg p-0.5 gap-0.5" role="group" aria-label="Show">
+          {(['posts', 'communities'] as Tab[]).map(t => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => setTab(t)}
+              aria-pressed={tab === t}
+              className={`flex-1 py-1 text-[11px] font-semibold rounded-md transition-all ${
+                tab === t ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              {t === 'posts' ? 'Posts' : 'Communities'}
+            </button>
+          ))}
         </div>
+        {tab === 'posts' && (
+          <select
+            value={sort}
+            onChange={e => setSort(e.target.value as Sort)}
+            aria-label="Sort posts"
+            className="py-1 pl-2 pr-1 text-[11px] font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-400"
+          >
+            {SORT_LABELS.map(({ key, label }) => (
+              <option key={key} value={key}>{label}</option>
+            ))}
+          </select>
+        )}
         <button
+          type="button"
           onClick={() => load(true)}
           disabled={loading}
           className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition-colors disabled:opacity-40"
           title="Refresh"
+          aria-label="Refresh feed"
         >
           <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
         </button>
       </div>
 
-      {/* Tabs */}
-      <div className="flex bg-slate-100 rounded-lg p-0.5 gap-0.5">
-        {(['posts', 'communities'] as Tab[]).map(t => (
-          <button
-            key={t}
-            onClick={() => setTab(t)}
-            className={`flex-1 py-1.5 text-[11px] font-semibold rounded-md transition-all capitalize ${
-              tab === t ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'
-            }`}
-          >
-            {t === 'posts' ? '📰 Posts' : '🏘️ Communities'}
-          </button>
-        ))}
-      </div>
-
-      {/* Sort selector — posts only */}
-      {tab === 'posts' && (
-        <div className="flex gap-1.5">
-          {SORT_LABELS.map(({ key, label }) => (
-            <button
-              key={key}
-              onClick={() => setSort(key)}
-              className={`flex-1 py-1 text-[10px] font-semibold rounded-lg border transition-all ${
-                sort === key
-                  ? 'bg-orange-500 text-white border-orange-500'
-                  : 'bg-white text-slate-500 border-slate-200 hover:border-orange-300 hover:text-orange-600'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      )}
-
       {/* For You context — personalized vs global */}
       {tab === 'posts' && sort === 'foryou' && (
-        <p className="text-[10px] text-violet-500 bg-violet-50 border border-violet-100 rounded-lg px-2.5 py-1.5 -mt-1">
+        <p className="text-[10px] text-violet-500 -mt-1.5 px-0.5 truncate">
           {fypUser
             ? <>✨ Personalized for <span className="font-semibold">@{fypUser}</span> — ranked by your interests &amp; communities</>
             : <>✨ Global picks — <span className="font-semibold">log in</span> to personalize your feed</>}
@@ -202,7 +193,7 @@ export const TrendingView: React.FC<TrendingViewProps> = ({ settings, allFronten
           <span className="text-xs">Loading trending data…</span>
         </div>
       ) : tab === 'posts' ? (
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-1.5">
           {posts.map((post, i) => {
             const reward = payout(post);
             const reason = sort === 'foryou' ? fypReason(post) : null;
@@ -210,7 +201,7 @@ export const TrendingView: React.FC<TrendingViewProps> = ({ settings, allFronten
               <button
                 key={`${post.author}/${post.permlink}`}
                 onClick={() => openLink(postUrl(post.author, post.permlink))}
-                className="flex items-start gap-3 bg-white rounded-xl border border-slate-100 p-3 shadow-sm hover:border-orange-200 hover:shadow-md transition-all text-left group"
+                className="flex items-start gap-2.5 bg-white rounded-lg border border-slate-100 px-2.5 py-2 hover:border-orange-200 hover:shadow-sm transition-all text-left group"
               >
                 {/* Rank */}
                 <span className="text-[11px] font-bold text-slate-300 w-4 shrink-0 pt-0.5">
@@ -259,12 +250,12 @@ export const TrendingView: React.FC<TrendingViewProps> = ({ settings, allFronten
           )}
         </div>
       ) : (
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-1.5">
           {communities.map((c, i) => (
             <button
               key={c.name}
               onClick={() => openLink(communityUrl(c.name))}
-              className="flex items-start gap-3 bg-white rounded-xl border border-slate-100 p-3 shadow-sm hover:border-orange-200 hover:shadow-md transition-all text-left group"
+              className="flex items-start gap-2.5 bg-white rounded-lg border border-slate-100 px-2.5 py-2 hover:border-orange-200 hover:shadow-sm transition-all text-left group"
             >
               <span className="text-[11px] font-bold text-slate-300 w-4 shrink-0 pt-0.5">{i + 1}</span>
               <div className="bg-orange-50 rounded-lg p-1.5 shrink-0">

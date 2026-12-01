@@ -1,7 +1,7 @@
 # HivePulse 1.19.0 — store submission
 
-> **STATUS: SUBMITTED 1 Dec 2026. LIVE on Firefox AMO (`public`, AMO API, 1 Dec). Chrome Web
-> Store: in review, listing still shows 1.18.0.**
+> **STATUS: LIVE IN BOTH STORES, 1 Dec 2026.** Firefox AMO `public` (AMO API) and Chrome Web
+> Store listing both show 1.19.0, checked 1 Dec.
 >
 > Packaging: Built 1 Dec 2026 from `develop` after PR #20,
 > #21 and #22 were merged and after week 18 was judged and archived as

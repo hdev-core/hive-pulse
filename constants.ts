@@ -223,6 +223,35 @@ export const FRONTENDS: FrontendConfig[] = [
       wallet:  '/wallet',
     },
     active: true
+  },
+  {
+    // Bills itself as a block explorer, but it is a full condenser-shaped frontend with a
+    // markdown editor. Every route below was confirmed LIVE on 2026-12-01, and banksia.io
+    // server-renders a per-route <title> and returns a real 404 for unknown paths, so status
+    // and content were both checkable:
+    //   /@author/permlink and /<tag>/@author/permlink -> the post's own title
+    //   /@user, /@user/wallet, /@user/transfers         -> profile / wallet
+    //   /trending, /created, /hot, /communities, /witnesses, /proposals,
+    //   /trending/<community>, /created/<community>      -> all served
+    //   /compose                                        -> "Write a Hive post"
+    // Three traps a guess would have hit: bare /wallet is a 404 (only /@user/wallet exists);
+    // /create is ACCOUNT creation, not post writing; /submit and /publish are 404s. A missing
+    // post does not 404 - it falls back to the home page - so post shape was confirmed by the
+    // real post rendering its own title, not by status.
+    id: FrontendId.BANKSIA,
+    name: 'Banksia',
+    domain: 'banksia.io',
+    aliases: [],
+    color: '#e01030',
+    textColor: '#ffffff',
+    description: 'Hive explorer and blog in one.',
+    paths: {
+      compose: '/compose',
+      // '/wallet' is walletPath's generic fallback and a 404 here, so with no username go home.
+      wallet: (user) => user ? `/@${user}/wallet` : '/'
+    },
+    sharesCondenserRoutes: true,
+    active: true
   }
 ];
 

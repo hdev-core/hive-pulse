@@ -99,3 +99,30 @@ export const scanChipTags = (root: ParentNode, excludeSelector?: string): string
 
   return best;
 };
+
+/**
+ * The visible label of a tag chip, without the text of its own remove control.
+ *
+ * The chip scan in compose.ts reads a chip's textContent, and the remove control is part
+ * of that. PeakD's is an SVG and contributes nothing, so for years this was harmless. But a
+ * frontend that draws icons with a ligature font puts the icon's NAME in the DOM as text -
+ * Banksia (Quasar, Material Icons) renders the remove button as
+ *   <i class="... q-chip__icon--remove"><span>cancel</span></i>
+ * and the analyzer read the tags "hiking" and "photography" as "hikingcancel" and
+ * "photographycancel". Confirmed by typing two real tags into banksia.io/compose in a
+ * headless browser and running the scan on the live DOM.
+ *
+ * Descendant controls are dropped from a clone, never from the page. If dropping them
+ * leaves nothing - a frontend whose label element itself carries a close/remove class - the
+ * old whole-chip text is returned instead, so no existing frontend can lose a tag to this.
+ */
+// A chip's remove control. Shared with compose.ts, which uses it to decide a chip IS a tag
+// chip; chipLabel uses it to decide what to strip. One list, so the two cannot drift.
+export const CHIP_CLOSE_SEL = 'button, [class*="close" i], [class*="remove" i], [class*="delete" i]';
+
+export const chipLabel = (chip: Element): string => {
+  const strip = (s: string) => s.replace(/[×✕✗✖]/g, '').trim();
+  const clone = chip.cloneNode(true) as Element;
+  clone.querySelectorAll(CHIP_CLOSE_SEL).forEach(n => n.remove());
+  return strip(clone.textContent || '') || strip(chip.textContent || '');
+};

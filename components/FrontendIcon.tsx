@@ -24,6 +24,9 @@ export const FrontendIcon: React.FC<FrontendIconProps> = ({ id, logoUrl, color, 
       case FrontendId.LIKETU: return 'liketu.png';
       case FrontendId.HIVESCAN: return 'hivescan.png';
       case FrontendId.THREESPEAK: return '3speak.png';
+      // Bundled rather than a remote logoUrl: banksia.io serves only a favicon.ico, and a
+      // local copy means no request to a third-party site every time the popup opens.
+      case FrontendId.BANKSIA: return 'banksia.png';
       default: return null;
     }
   };

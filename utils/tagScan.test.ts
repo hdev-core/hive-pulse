@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach } from 'vitest';
-import { scanChipTags } from './tagScan';
+import { scanChipTags, chipLabel } from './tagScan';
 
 /**
  * The markup below is copied from SlothBuzz's own bundle (chunk 3cnp39x25-_co.js), not
@@ -118,5 +118,43 @@ describe('the false positives that sank three earlier attempts', () => {
   it('ignores chips rendered inside our own panel', () => {
     expect(scan(`<div id="hivepulse-post-analyzer">
       <div class="flex">${chip('mine')}</div></div>`)).toEqual([]);
+  });
+});
+
+describe('chipLabel — a chip without its own remove control', () => {
+  // Copied verbatim from banksia.io/compose after typing the tag "photography" into its tag
+  // field in a headless browser (Quasar QSelect with use-chips, Material Icons as a font).
+  const banksiaChip = '<div class="q-chip row inline no-wrap items-center q-chip--dense q-chip--dark q-dark"><div class="q-chip__content col row no-wrap items-center q-anchor--skip"><span class="ellipsis">photography</span></div><i aria-hidden="false" class="q-icon notranslate material-icons q-chip__icon q-chip__icon--remove cursor-pointer" role="button" aria-label="Remove" tabindex="0"><span aria-hidden="true">cancel</span></i></div>';
+  const el = (html: string) => {
+    const d = document.createElement('div');
+    d.innerHTML = html;
+    return d.firstElementChild!;
+  };
+
+  it('drops the ligature text of a font-icon remove button', () => {
+    // Before chipLabel this read "photographycancel".
+    expect(el(banksiaChip).textContent).toBe('photographycancel');
+    expect(chipLabel(el(banksiaChip))).toBe('photography');
+  });
+
+  it('leaves an SVG close control, which has no text, exactly as before', () => {
+    const peakd = '<span class="tag">hive<button class="close"><svg viewBox="0 0 1 1"></svg></button></span>';
+    expect(chipLabel(el(peakd))).toBe('hive');
+  });
+
+  it('strips a typed × the same way the old scan did', () => {
+    expect(chipLabel(el('<span class="chip">seo ×</span>'))).toBe('seo');
+  });
+
+  it('falls back to the whole chip when the label itself carries a control class', () => {
+    // Removing descendants must never be able to erase the tag on some frontend.
+    const odd = '<span class="pill"><span class="remove-able">travel</span></span>';
+    expect(chipLabel(el(odd))).toBe('travel');
+  });
+
+  it('never touches the live chip', () => {
+    const chip = el(banksiaChip);
+    chipLabel(chip);
+    expect(chip.querySelector('.q-chip__icon--remove')).not.toBeNull();
   });
 });

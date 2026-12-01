@@ -8,7 +8,9 @@ import { getTargetUrl, frontendIsStandard } from '../../utils/urlHelpers';
 // identical to their own homepage), hivescan (no /trending route in its manifest), inleo
 // and waivio (403 / indistinguishable — unverified is not the same as working). A frontend
 // with its own community template is handled separately and does not need listing.
-const COMMUNITY_OK = new Set(['peakd.com', 'ecency.com', 'hive.blog']);
+// banksia.io is SSR too: /trending/hive-177727 serves "Trending Hive posts in #hive-177727",
+// confirmed by title, the same standard the three above met.
+const COMMUNITY_OK = new Set(['peakd.com', 'ecency.com', 'hive.blog', 'banksia.io']);
 import { fetchTrendingPosts, fetchTrendingCommunities, fetchFypPosts } from '../../utils/hiveHelpers';
 
 interface TrendingViewProps {

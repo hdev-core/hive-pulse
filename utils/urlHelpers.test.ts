@@ -346,3 +346,57 @@ describe('regressions found by the release review', () => {
       .toBe('https://ecency.com/@alice/my-post');
   });
 });
+
+describe('Banksia — every route confirmed live on 2026-12-01', () => {
+  // banksia.io server-renders a per-route <title> and returns a real 404 for unknown paths,
+  // so each of these was checked by status AND content, not read off the bundle alone.
+  const banksia = FRONTENDS.find(f => f.id === 'BANKSIA')!;
+
+  it('is registered, on by default, and shares condenser routes', () => {
+    expect(banksia).toBeDefined();
+    expect(banksia.domain).toBe('banksia.io');
+    expect(banksia.active).toBe(true);
+    expect(frontendIsStandard(banksia)).toBe(true);
+  });
+
+  it('round-trips a post in both directions', () => {
+    // Live: banksia.io/@hdev/<permlink> renders the post under its own title.
+    const permlink = 'hivepulse-seo-contest-week-17-results-week-18-open';
+    expect(same('BANKSIA', '/x', null, 'hdev', permlink))
+      .toBe(`https://banksia.io/@hdev/${permlink}`);
+    const s = parseUrl(`https://banksia.io/@hdev/${permlink}`, F);
+    expect(s.isHiveUrl).toBe(true);
+    expect([s.author, s.permlink]).toEqual(['hdev', permlink]);
+    expect(same('PEAKD', s.path, s.username, s.author, s.permlink))
+      .toBe(`https://peakd.com/@hdev/${permlink}`);
+  });
+
+  it('reads a community-prefixed post URL too', () => {
+    // Live: /hive-177727/@hdev/<permlink> is served as well.
+    const s = parseUrl('https://banksia.io/hive-177727/@hdev/some-post', F);
+    expect([s.author, s.permlink]).toEqual(['hdev', 'some-post']);
+  });
+
+  it('carries community feeds across, because it serves them', () => {
+    // Live: /trending/hive-177727 -> "Trending Hive posts in #hive-177727".
+    expect(same('BANKSIA', '/trending/hive-177727', null, null, null))
+      .toBe('https://banksia.io/trending/hive-177727');
+    expect(same('BANKSIA', '/created/hive-177727', null, null, null))
+      .toBe('https://banksia.io/created/hive-177727');
+  });
+
+  it('opens a user wallet at /@user/wallet', () => {
+    expect(getTargetUrl('BANKSIA', '/x', ActionMode.WALLET, 'alice', null, null, F))
+      .toBe('https://banksia.io/@alice/wallet');
+  });
+
+  it('never sends a wallet click to bare /wallet, which is a 404 there', () => {
+    expect(getTargetUrl('BANKSIA', '/x', ActionMode.WALLET, null, null, null, F))
+      .toBe('https://banksia.io/');
+  });
+
+  it('composes at /compose, not /create, which is account creation', () => {
+    expect(getTargetUrl('BANKSIA', '/x', ActionMode.COMPOSE, null, null, null, F))
+      .toBe('https://banksia.io/compose');
+  });
+});

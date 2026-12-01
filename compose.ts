@@ -1,5 +1,5 @@
 import { BAR_MAX, BAR_TICKS, barFillPct, barTickPos } from './utils/wordBar';
-import { scanChipTags } from './utils/tagScan';
+import { scanChipTags, chipLabel, CHIP_CLOSE_SEL } from './utils/tagScan';
 export {};
 declare const chrome: any;
 
@@ -23,6 +23,9 @@ const COMPOSE_HOSTS: Record<string, RegExp> = {
   'actifit.io':     /\/blog\/new|\/videos\/new/,
   'slothbuzz.com':  /\/publish|\/submit/,
   'blog.suseona.com': /\/create/,
+  // Banksia writes at /compose (and /compose/<draftId>). NOT /create - that is its
+  // account-creation page, and /submit and /publish are 404s there.
+  'banksia.io':     /\/compose/,
 };
 
 // ── Hive RPC (trending tag suggestions only) ─────────────────────────────────
@@ -319,6 +322,9 @@ const getMetaDescription = (): string => {
     'textarea[placeholder*="excerpt" i]', 'textarea[placeholder*="subtitle" i]',
     'textarea[placeholder*="subtít" i]',  'textarea[placeholder*="summary" i]',
     'textarea[placeholder*="resum" i]',   'input[placeholder*="descri" i]', 'input[name="description" i]',
+    // Labelled only by aria-label, with no placeholder or name to match: Banksia's
+    // aria-label="Post description". Last, so it can only fill a gap the list above leaves.
+    'input[aria-label*="descri" i]',     'textarea[aria-label*="descri" i]',
   ];
   for (const sel of sels) {
     for (const el of document.querySelectorAll<HTMLTextAreaElement | HTMLInputElement>(sel)) {
@@ -355,9 +361,11 @@ const getTags = (): string[] => {
   // the remove control (PeakD's ✕ is an SVG, so it contributes no text to match on).
   for (const el of document.querySelectorAll('[class*="tag" i], [class*="chip" i], [class*="pill" i]')) {
     const raw = el.textContent || '';
-    const hasClose = /[×✕✗✖]/.test(raw) || !!el.querySelector('button, [class*="close" i], [class*="remove" i], [class*="delete" i]');
+    const hasClose = /[×✕✗✖]/.test(raw) || !!el.querySelector(CHIP_CLOSE_SEL);
     if (!hasClose) continue;
-    const txt = raw.replace(/[×✕✗✖]/g, '').trim();
+    // The label without the remove control's own text - see chipLabel for Banksia's
+    // "photographycancel".
+    const txt = chipLabel(el);
     if (!txt || txt.includes(' ') || txt.length > 32) continue;
     add(txt);
   }

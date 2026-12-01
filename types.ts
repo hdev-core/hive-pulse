@@ -11,7 +11,8 @@ export enum FrontendId {
   THREESPEAK = 'THREESPEAK',
   UREKA = 'UREKA',
   SLOTHBUZZ = 'SLOTHBUZZ',
-  SUSEONA = 'SUSEONA'
+  SUSEONA = 'SUSEONA',
+  BANKSIA = 'BANKSIA'
 }
 
 export enum ActionMode {

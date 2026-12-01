@@ -2,6 +2,7 @@ import React from 'react';
 import { PanelRight, LogOut, LogIn, ThumbsUp, Zap, Settings } from 'lucide-react';
 import { AccountStats, SavedAccount } from '../types';
 import { AccountSwitcherDropdown } from './AccountSwitcherDropdown';
+import { Tooltip } from './Tooltip';
 
 declare const chrome: any;
 
@@ -20,19 +21,19 @@ interface HeaderProps {
 }
 
 // One compact pill per resource, so the header stays a single row instead of the old three
-// (price ticker, title bar, gauge deck). The definition is a native title rather than the
-// Tooltip component: its extra "?" button per pill pushed the row past 380px for usernames
-// of about 12 characters, clipping the side-panel button.
+// (price ticker, title bar, gauge deck). The pill itself opens the definition: a separate
+// "?" button per pill pushed the row past 380px for usernames of about 12 characters,
+// clipping the side-panel button.
 const StatPill: React.FC<{ icon: React.ReactNode; value: number; isLow: boolean; term: string; definition: string }> =
   ({ icon, value, isLow, term, definition }) => (
-    <span
-      title={`${term}: ${definition}`}
-      aria-label={`${term} ${value.toFixed(0)}%`}
-      className={`flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[11px] font-semibold border cursor-help shrink-0
+    <Tooltip term={term} definition={definition} position="bottom" childrenAreTrigger>
+      <span className={`flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[11px] font-semibold border cursor-help shrink-0
         ${isLow ? 'bg-red-50 border-red-200 text-red-600' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
-      {icon}
-      {value.toFixed(0)}%
-    </span>
+        {icon}
+        <span className="sr-only">{term}</span>
+        {value.toFixed(0)}%
+      </span>
+    </Tooltip>
   );
 
 export const Header: React.FC<HeaderProps> = ({ username, onLoginClick, onLogoutClick, onSettingsClick, settingsActive, stats, savedAccounts, activeUsername, onSwitchAccount, onRemoveAccount, onAddAccount }) => {

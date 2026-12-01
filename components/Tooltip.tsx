@@ -34,7 +34,7 @@ export const Tooltip: React.FC<TooltipProps> = ({ term, definition, children, po
     if (ref.current) {
       const rect = ref.current.getBoundingClientRect();
 
-      // Clamp left so tooltip stays within the viewport (popup is 380px wide)
+      // Clamp left so tooltip stays within the viewport (380px in the popup; the side panel can be wider)
       let left = rect.left + rect.width / 2 - TOOLTIP_WIDTH / 2;
       left = Math.max(EDGE_PADDING, Math.min(left, window.innerWidth - TOOLTIP_WIDTH - EDGE_PADDING));
 

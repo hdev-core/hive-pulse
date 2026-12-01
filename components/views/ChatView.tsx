@@ -152,7 +152,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
       let top = isTopHalf ? rect.bottom + 5 : rect.top - 180; 
       let left = rect.left - 100;
       if (left < 10) left = 10;
-      if (left > 380 - 270) left = 380 - 270;
+      // Clamp to the real width: the side panel can be much wider than the 380px popup.
+      if (left > window.innerWidth - 280) left = window.innerWidth - 280;
       
       setPickerPos({ top, left });
       setPickerId(msgId);

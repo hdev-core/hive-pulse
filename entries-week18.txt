@@ -1,0 +1,22 @@
+# Contest week 18 — FINAL FIELD. Round closed 1 December 2026 12:00 UTC.
+#
+# Collected with scripts/collect-entries.mjs from
+# @hdev/hivepulse-seo-contest-week-17-results-week-18-open
+#
+# 3 entrants, BELOW the MIN_ENTRANTS threshold of 5. Under the published rule
+# ("Fewer than 5: nothing - the pool rolls into week 19") this round pays no
+# prizes and its 300 HIVE carries into week 19 (week 19 pool 600).
+#
+# Checked before judging, 1 Dec:
+# - All four comments on the post read in full. @nabbas0786 commented on 29 Nov
+#   with an X link and "will add my Hive post link later today", and never did.
+#   His three posts in the window carry no #hivepulse tag, so unlike the week 16
+#   @ahmedabbaci ruling there is no tagged post to count. Not an entry.
+# - The #hivepulse created feed for the window lists exactly these three posts
+#   plus our own announcement. Nobody tagged a post without commenting.
+# - No entry falls in the 12h overlap with week 17 (earliest is 30 Nov).
+#
+# No referrals declared.
+@nursejoe/imagine-a-world-without-internet-4-ultimate-changes-guide
+@itx.wardah/1-best-shopping-day-wedding-season-is-coming-with-perks
+@vaneex/best-day1graduation-ceremony-2meeting-my-favorite-people

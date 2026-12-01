@@ -45,6 +45,10 @@ declare global {
 const App: React.FC = () => {
   // Navigation State
   const [currentView, setCurrentView] = useState<AppView>(AppView.SWITCHER);
+  // Settings groups start collapsed, so "Log in" must open the chat group or it lands on a wall of headers.
+  // A new timestamp per click, not a flag, so a second "Log in" while already on Settings still fires.
+  const [chatFocus, setChatFocus] = useState(0);
+  const openSettings = (focusChat: boolean) => { setChatFocus(focusChat ? Date.now() : 0); setCurrentView(AppView.SETTINGS); };
   
   // Data State
   const [tabState, setTabState] = useState<CurrentTabState>({
@@ -854,8 +858,8 @@ const App: React.FC = () => {
     <div className="w-full h-full flex flex-col bg-slate-50 overflow-hidden font-sans">
       <Header
         username={settings.ecencyAccessToken ? settings.ecencyUsername : null}
-        onLoginClick={() => setCurrentView(AppView.SETTINGS)}
-        onSettingsClick={() => setCurrentView(AppView.SETTINGS)}
+        onLoginClick={() => openSettings(true)}
+        onSettingsClick={() => openSettings(false)}
         settingsActive={currentView === AppView.SETTINGS}
         onLogoutClick={handleLogout}
         stats={accountStats}
@@ -903,7 +907,7 @@ const App: React.FC = () => {
                 dmTarget={dmTarget}
                 setDmTarget={setDmTarget}
                 creatingDm={creatingDm}
-                onNavigateSettings={() => setCurrentView(AppView.SETTINGS)}
+                onNavigateSettings={() => openSettings(true)}
                 activeChannel={activeChannel}
                 activeMessages={activeMessages}
                 loadingMessages={loadingMessages}
@@ -933,6 +937,7 @@ const App: React.FC = () => {
                 isLoggingIn={isLoggingIn}
                 loginError={loginError}
                 allFrontends={[...FRONTENDS, ...settings.customFrontends]} // Combine predefined and custom frontends
+                focusChat={chatFocus}
             />
             )}
         </div>

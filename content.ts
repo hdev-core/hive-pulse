@@ -23,6 +23,7 @@ const HIVE_HOSTS = new Set([
   'ureka.social',
   'slothbuzz.com',
   'blog.suseona.com',
+  'banksia.io',
 ]);
 
 const host = location.hostname.replace(/^www\./, '');

@@ -70,7 +70,8 @@
         "https://actifit.io/*",
         "https://slothbuzz.com/*",
         "https://www.slothbuzz.com/*",
-        "https://blog.suseona.com/*"
+        "https://blog.suseona.com/*",
+        "https://banksia.io/*"
       ],
       "js": [
         "assets/compose.js"
@@ -116,6 +117,7 @@
     "https://herpc.actifit.io/*",
     "https://he.c0ff33a.uk/*",
     "https://herpc.dtools.dev/*",
-    "https://blog.suseona.com/*"
+    "https://blog.suseona.com/*",
+    "https://banksia.io/*"
   ]
 }

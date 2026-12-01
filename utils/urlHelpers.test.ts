@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseUrl, getTargetUrl, frontendIsStandard } from './urlHelpers';
+import { parseUrl, getTargetUrl, frontendIsStandard, carriesAcross } from './urlHelpers';
 import { FRONTENDS } from '../constants';
 import { ActionMode, FrontendConfig } from '../types';
 
@@ -344,5 +344,100 @@ describe('regressions found by the release review', () => {
     expect([s.author, s.permlink, s.username]).toEqual(['alice', 'my-post', 'alice']);
     expect(same('ECENCY', s.path, s.username, s.author, s.permlink))
       .toBe('https://ecency.com/@alice/my-post');
+  });
+});
+
+describe('Banksia — every route confirmed live on 2026-12-01', () => {
+  // banksia.io server-renders a per-route <title> and returns a real 404 for unknown paths,
+  // so each of these was checked by status AND content, not read off the bundle alone.
+  const banksia = FRONTENDS.find(f => f.id === 'BANKSIA')!;
+
+  it('is registered, on by default, and shares condenser routes', () => {
+    expect(banksia).toBeDefined();
+    expect(banksia.domain).toBe('banksia.io');
+    expect(banksia.active).toBe(true);
+    expect(frontendIsStandard(banksia)).toBe(true);
+  });
+
+  it('round-trips a post in both directions', () => {
+    // Live: banksia.io/@hdev/<permlink> renders the post under its own title.
+    const permlink = 'hivepulse-seo-contest-week-17-results-week-18-open';
+    expect(same('BANKSIA', '/x', null, 'hdev', permlink))
+      .toBe(`https://banksia.io/@hdev/${permlink}`);
+    const s = parseUrl(`https://banksia.io/@hdev/${permlink}`, F);
+    expect(s.isHiveUrl).toBe(true);
+    expect([s.author, s.permlink]).toEqual(['hdev', permlink]);
+    expect(same('PEAKD', s.path, s.username, s.author, s.permlink))
+      .toBe(`https://peakd.com/@hdev/${permlink}`);
+  });
+
+  it('reads a community-prefixed post URL too', () => {
+    // Live: /hive-177727/@hdev/<permlink> is served as well.
+    const s = parseUrl('https://banksia.io/hive-177727/@hdev/some-post', F);
+    expect([s.author, s.permlink]).toEqual(['hdev', 'some-post']);
+  });
+
+  it('carries community feeds across, because it serves them', () => {
+    // Live: /trending/hive-177727 -> "Trending Hive posts in #hive-177727".
+    expect(same('BANKSIA', '/trending/hive-177727', null, null, null))
+      .toBe('https://banksia.io/trending/hive-177727');
+    expect(same('BANKSIA', '/created/hive-177727', null, null, null))
+      .toBe('https://banksia.io/created/hive-177727');
+  });
+
+  it('opens a user wallet at /@user/wallet', () => {
+    expect(getTargetUrl('BANKSIA', '/x', ActionMode.WALLET, 'alice', null, null, F))
+      .toBe('https://banksia.io/@alice/wallet');
+  });
+
+  it('never sends a wallet click to bare /wallet, which is a 404 there', () => {
+    expect(getTargetUrl('BANKSIA', '/x', ActionMode.WALLET, null, null, null, F))
+      .toBe('https://banksia.io/');
+  });
+
+  it('composes at /compose, not /create, which is account creation', () => {
+    expect(getTargetUrl('BANKSIA', '/x', ActionMode.COMPOSE, null, null, null, F))
+      .toBe('https://banksia.io/compose');
+  });
+});
+
+describe('only condenser routes carry between standard frontends', () => {
+  // Found by review on the Banksia PR. Carrying used to mean ANY path between two standard
+  // frontends. Banksia is standard - it serves every condenser route - but most of its site
+  // is an explorer and shop of its own, so its paths rode across: banksia.io/tx/<id> became
+  // hive.blog/tx/<id>, a 404, and with autoRedirect on that is an automatic navigation.
+  const from = (url: string, target: string) => {
+    const s = parseUrl(url, F);
+    const src = F.find(f => f.id === s.detectedFrontendId);
+    return getTargetUrl(target, s.path, ActionMode.SAME_PAGE, s.username, s.author, s.permlink,
+      F, s.isHiveUrl, frontendIsStandard(src));
+  };
+
+  it('sends Banksia explorer pages home instead of to a 404', () => {
+    for (const p of ['/tx/abc123', '/b/90000000', '/blocks', '/nodes', '/compose', '/create']) {
+      expect(from(`https://banksia.io${p}`, 'HIVEBLOG')).toBe('https://hive.blog/');
+      expect(from(`https://banksia.io${p}`, 'PEAKD')).toBe('https://peakd.com/');
+    }
+  });
+
+  it('still carries the routes Banksia shares, in both directions', () => {
+    expect(from('https://banksia.io/trending/hive-177727', 'HIVEBLOG'))
+      .toBe('https://hive.blog/trending/hive-177727');
+    expect(from('https://peakd.com/created/hive-177727', 'BANKSIA'))
+      .toBe('https://banksia.io/created/hive-177727');
+    expect(from('https://ecency.com/witnesses', 'BANKSIA')).toBe('https://banksia.io/witnesses');
+  });
+
+  it('stops a route Banksia lacks from landing on it', () => {
+    // hive.blog/tags is real there; banksia.io/tags is a 404.
+    expect(from('https://hive.blog/tags', 'BANKSIA')).toBe('https://banksia.io/');
+  });
+
+  it('matches whole route segments only, with or without a query', () => {
+    expect(carriesAcross('/trending')).toBe(true);
+    expect(carriesAcross('/trending/hive-1?x=1')).toBe(true);
+    expect(carriesAcross('/proposals/123')).toBe(true);
+    expect(carriesAcross('/trendingfoo')).toBe(false);
+    expect(carriesAcross('/tx/trending')).toBe(false);
   });
 });

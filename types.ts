@@ -11,7 +11,8 @@ export enum FrontendId {
   THREESPEAK = 'THREESPEAK',
   UREKA = 'UREKA',
   SLOTHBUZZ = 'SLOTHBUZZ',
-  SUSEONA = 'SUSEONA'
+  SUSEONA = 'SUSEONA',
+  BANKSIA = 'BANKSIA'
 }
 
 export enum ActionMode {
@@ -98,8 +99,9 @@ export interface FrontendConfig {
   linkStructure?: LinkStructureConfig; // Link structure for custom frontends
   /**
    * Whether this frontend serves the condenser's NON-POST routes — /trending, /created,
-   * /communities, /witnesses, /proposals — so an arbitrary path from another such frontend
-   * means the same thing here.
+   * /communities, /witnesses, /proposals — so those paths from another such frontend mean
+   * the same thing here. Only those (see carriesAcross in utils/urlHelpers.ts): a frontend can
+   * serve them AND routes of its own, as Banksia does, and its own routes must not carry.
    *
    * Explicit rather than inferred. Deriving it from "has no linkStructure" was wrong for
    * every frontend that uses /@author/permlink for posts but its own routes for everything

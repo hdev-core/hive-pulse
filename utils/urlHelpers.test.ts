@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseUrl, getTargetUrl, frontendIsStandard, carriesAcross } from './urlHelpers';
+import { parseUrl, getTargetUrl, frontendIsStandard, carriesAcross, redirectWorthTaking } from './urlHelpers';
 import { FRONTENDS } from '../constants';
 import { ActionMode, FrontendConfig } from '../types';
 
@@ -439,5 +439,40 @@ describe('only condenser routes carry between standard frontends', () => {
     expect(carriesAcross('/proposals/123')).toBe(true);
     expect(carriesAcross('/trendingfoo')).toBe(false);
     expect(carriesAcross('/tx/trending')).toBe(false);
+  });
+});
+
+describe('redirectWorthTaking — auto-redirect never trades a real page for a home page', () => {
+  // With autoRedirect on, banksia.io/tx/<id> has no equivalent anywhere, so the target is the
+  // preferred frontend's home. Taking that redirect discards the transaction the user opened.
+  // HiveScan always did this; Banksia would have too.
+  const auto = (url: string, preferred: string) => {
+    const s = parseUrl(url, F);
+    const src = F.find(f => f.id === s.detectedFrontendId);
+    const target = getTargetUrl(preferred, s.path, ActionMode.SAME_PAGE, s.username, s.author,
+      s.permlink, F, s.isHiveUrl, frontendIsStandard(src));
+    return redirectWorthTaking(url, target) ? target : 'STAY';
+  };
+
+  it('stays on explorer pages that have no counterpart', () => {
+    expect(auto('https://banksia.io/tx/abc123', 'PEAKD')).toBe('STAY');
+    expect(auto('https://banksia.io/b/90000000', 'ECENCY')).toBe('STAY');
+    expect(auto('https://hivescan.info/tx/abc123', 'PEAKD')).toBe('STAY');
+  });
+
+  it('still redirects everything that does carry', () => {
+    expect(auto('https://banksia.io/@hdev/some-post', 'PEAKD')).toBe('https://peakd.com/@hdev/some-post');
+    expect(auto('https://banksia.io/@hdev', 'PEAKD')).toBe('https://peakd.com/@hdev');
+    expect(auto('https://banksia.io/trending/hive-177727', 'ECENCY'))
+      .toBe('https://ecency.com/trending/hive-177727');
+  });
+
+  it('still redirects a home page to the preferred home page', () => {
+    expect(auto('https://banksia.io/', 'PEAKD')).toBe('https://peakd.com/');
+    expect(auto('https://ecency.com/?ref=x', 'PEAKD')).toBe('https://peakd.com/');
+  });
+
+  it('keeps the old behaviour for anything it cannot parse', () => {
+    expect(redirectWorthTaking('not a url', 'https://peakd.com/')).toBe(true);
   });
 });

@@ -66,6 +66,26 @@ const UNRESOLVED_PLACEHOLDER = /\{\{[^}]*\}\}/;
 const CARRIED_ROUTE = /^\/(trending|created|hot|promoted|payout|payout_comments|muted|communities|witnesses|proposals)(\/|\?|#|$)/;
 export const carriesAcross = (path: string): boolean => CARRIED_ROUTE.test(path);
 
+/**
+ * Whether an AUTO-redirect from sourceUrl to targetUrl is worth taking.
+ *
+ * Auto-redirect exists to show the same content on the preferred frontend. When nothing
+ * about the page can carry - an explorer's /tx/<id> or /b/<n>, a site-only page - the target
+ * falls back to the frontend's home, and navigating there throws away what the user opened
+ * for nothing. HiveScan always behaved like that; Banksia, recognised from 1.19.0, would have
+ * bounced every transaction and block page too. So: if the user was on a real page and the
+ * only answer is a home page, stay.
+ *
+ * A home page to a home page still redirects - that is exactly the content that carries.
+ * Manual switching from the popup is untouched; an explicit click to go home is a choice.
+ */
+export const redirectWorthTaking = (sourceUrl: string, targetUrl: string): boolean => {
+  let from: URL, to: URL;
+  try { from = new URL(sourceUrl); to = new URL(targetUrl); } catch { return true; }
+  const isHome = (u: URL) => u.pathname === '/';
+  return isHome(from) || !isHome(to);
+};
+
 export const frontendIsStandard = (f?: FrontendConfig | null): boolean =>
   !!f && (f.sharesCondenserRoutes === true
     || (!!f.isCustom && usesStandardPostPath(f.linkStructure?.post)));

@@ -181,6 +181,10 @@ export interface AppSettings {
    */
   postAnalyzerEnabled?: boolean;
   activeFrontendIds: (FrontendId | string)[]; // Added for ordered and active frontend IDs
+  // Every built-in frontend this install has already been offered. A built-in that is NOT
+  // in here is new to the user, so mergeStoredSettings switches it on once; after that the
+  // user's own choice in Settings wins, including turning it off again.
+  knownFrontendIds?: (FrontendId | string)[];
   customFrontends: FrontendConfig[]; // New property to store custom frontends
 }
 

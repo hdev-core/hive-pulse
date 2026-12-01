@@ -73,7 +73,7 @@ https://actifit.io/hive-177727/@hdev/hivepulse-seo-contest-week-18-results-week-
 ```tweet
 Our DHF proposal started paying today, 1 December. Thank you to everyone who voted for it.
 
-It funds the work behind HivePulse, hivescan.info and two public API nodes. The margin is narrow, so a vote now keeps it funded 👇
+It funds all of our team's development and marketing work for Hive, HivePulse included. The margin is narrow, so a vote now keeps it funded 👇
 https://peakd.com/me/proposals/391
 ```
 

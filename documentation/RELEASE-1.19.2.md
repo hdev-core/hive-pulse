@@ -1,6 +1,6 @@
 # HivePulse 1.19.2 — store submission
 
-> **STATUS: SUBMITTED, 2 Dec 2026, IN REVIEW.** The first Chrome Web Store submit was refused with
+> **STATUS: LIVE ON AMO (2 Dec 2026, AMO API `current_version` 1.19.2); CHROME WEB STORE IN REVIEW.** The first Chrome Web Store submit was refused with
 > "Privacy policy link is not reachable", a transient GitHub 503 on the PRIVACY.md page (it returned
 > 200 on retry); the resubmit went through. Built 2 Dec 2026 from `develop` after PR #24
 > (side panel fill) was merged and 1.19.1 was confirmed live in both stores. Everything under

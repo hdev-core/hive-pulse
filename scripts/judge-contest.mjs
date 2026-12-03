@@ -151,7 +151,10 @@ const main = async () => {
   // that round was paid. A round with an archived CSV is closed: that file is the record
   // of what was paid, and re-running the round can only disagree with it.
   const fsSync = await import('node:fs');
-  const weekOfFile = /(?:^|[^0-9])week(\d+)\b/i.exec(file);
+  // The file NAME only, so a folder called week20-drafts cannot relabel a week 19 file; and
+  // (?!\d) rather than \b, so entries-week20_final.txt still reads as week 20. The payout
+  // rule depends on this number from week 20 on.
+  const weekOfFile = /(?:^|[^0-9])week(\d+)(?!\d)/i.exec(file.split(/[\\/]/).pop());
   if (weekOfFile) {
     const archive = `contest-results-week${weekOfFile[1]}.csv`;
     if (fsSync.existsSync(archive) && !process.argv.includes('--allow-stale-window')) {
@@ -261,10 +264,14 @@ const main = async () => {
   const weekNo = weekOfFile ? Number(weekOfFile[1]) : NaN;
   const partial = isPartialRound(qualified.length, weekNo);
   const tier  = partial ? partialPayout(carry) : withRollover(base, carry);
-  if (!weekOfFile && qualified.length >= PARTIAL_MIN && qualified.length < MIN_ENTRANTS)
-    console.error(`
-  !! the entries file name carries no week number, so the ${PARTIAL_MIN}-${MIN_ENTRANTS - 1} entrant tier`
-      + ` (from week ${PARTIAL_FROM_WEEK}) was NOT applied. Name it entries-weekN.txt and re-run.`);
+  // Refuse rather than warn: carrying on would print NO PAYOUT and a 300 carry for what may
+  // be a partial round that pays half and carries the rest.
+  if (!weekOfFile && qualified.length >= PARTIAL_MIN && qualified.length < MIN_ENTRANTS) {
+    console.error(`\n  REFUSING TO RUN: the entries file name carries no week number, and with ${qualified.length}`
+      + ` qualifying entries the payout depends on it (a partial round from week ${PARTIAL_FROM_WEEK}).`
+      + ' Name it entries-weekN.txt and re-run.\n');
+    process.exit(1);
+  }
   console.log(`\n── Prizes (${qualified.length} qualifying ${qualified.length === 1 ? 'entry' : 'entries'}) ──`);
 
   if (!qualified.length) {
@@ -314,9 +321,8 @@ const main = async () => {
   }
   fs.writeFileSync('contest-results.csv', csv);
   console.log('\n📄 Full results written to contest-results.csv (previous run kept as contest-results.csv.prev)');
-  const week = /(?:^|[^0-9])week(\d+)\b/i.exec(file);
-  if (week && !fs.existsSync(`contest-results-week${week[1]}.csv`)) {
-    console.log(`   ARCHIVE IT: cp contest-results.csv contest-results-week${week[1]}.csv`);
+  if (weekOfFile && !fs.existsSync(`contest-results-week${weekOfFile[1]}.csv`)) {
+    console.log(`   ARCHIVE IT: cp contest-results.csv contest-results-week${weekOfFile[1]}.csv`);
   }
 };
 

@@ -325,7 +325,8 @@ describe('partial payout — 3 or 4 entrants, from week 20', () => {
     for (const carried of [0, 1, 75, 150, 225, 263, 299, 300, 9999]) {
       const t = partialPayout(carried);
       expect(sum(t.slots), `carry ${carried}`).toBe(t.pool);
-      expect(t.pool + t.carryOut, `carry ${carried}`).toBeLessThanOrEqual(300 + Math.min(carried, ROLLOVER_CAP));
+      // Nothing is lost: what is paid plus what carries is exactly what five would have shared.
+      expect(t.pool + t.carryOut, `carry ${carried}`).toBe(300 + Math.min(carried, ROLLOVER_CAP));
       expect(t.carryOut).toBeLessThanOrEqual(ROLLOVER_CAP);
       expect(t.slots[0]).toBeGreaterThanOrEqual(t.slots[1]);
     }
@@ -334,6 +335,19 @@ describe('partial payout — 3 or 4 entrants, from week 20', () => {
   it('always pays less than five entrants would, so the fifth entrant stays worth finding', () => {
     for (const carried of [0, 150, 300])
       expect(partialPayout(carried).pool).toBeLessThan(withRollover(tierFor(MIN_ENTRANTS), carried).pool);
+  });
+
+  it('splits a tie on the partial slots and still pays exactly the pool', () => {
+    const ent = (a: string, s: number) => ({
+      author: a, permlink: a, qualifies: true, combinedExact: s, geoScore: 100, easeGap: 0, created: 0,
+    });
+    const prizes = (rows: ReturnType<typeof ent>[], carried: number) =>
+      allocatePrizes(rows, partialPayout(carried).slots).map((r: { prize: number }) => r.prize);
+    expect(prizes([ent('a', 100), ent('b', 100), ent('c', 90)], 0)).toEqual([62.5, 62.5, 25]);
+    expect(prizes([ent('a', 100), ent('b', 90), ent('c', 90), ent('d', 90)], 0)).toEqual([75, 25, 25, 25]);
+    const four = prizes([ent('a', 100), ent('b', 100), ent('c', 100), ent('d', 100)], 150);
+    expect(four).toEqual([56.25, 56.25, 56.25, 56.25]);
+    expect(sum(four)).toBe(partialPayout(150).pool);
   });
 
   it('starts at three and leaves the five-entrant minimum alone', () => {
@@ -346,6 +360,9 @@ describe('partial payout — 3 or 4 entrants, from week 20', () => {
     const judge = readFileSync(new URL('../scripts/judge-contest.mjs', import.meta.url), 'utf8');
     expect(judge).toContain('isPartialRound(qualified.length, weekNo)');
     expect(judge).toContain('partialPayout(carry)');
+    // The week comes from the file NAME, and a 3-4 field with no week refuses to run.
+    expect(judge).toContain('file.split(/[\\\\/]/).pop()');
+    expect(judge).toContain('the entries file name carries no week number');
   });
 
   // The checks above only read the judge's text, and passed while an edit had left it unable

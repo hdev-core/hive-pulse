@@ -1,6 +1,6 @@
 # Week 19 — short-form promo + reply to @nabbas0786
 
-Contest post: https://peakd.com/@hdev/hivepulse-seo-contest-week-18-results-week-19-open
+Contest post: https://actifit.io/hive-177727/@hdev/hivepulse-seo-contest-week-18-results-week-19-open
 Window: 1 Dec – 8 Dec 2026, 12:00 UTC. Pool 600 HIVE at 5+ entrants (rules as published; the new
 3–4 tier starts in week 20 and must not be promised for week 19).
 
@@ -23,30 +23,37 @@ Week 19 runs on the rules already published (600 HIVE at 5 entrants), and the ne
 
 ## Short-form posts (Snaps / Threads / Waves)
 
-Post one per day, rotating. Each stays under 280 characters with the link.
+Post one per day, rotating. Each stays under 280 characters with the link (215–264 as written).
+
+Links to @hdev posts use actifit.io, never peakd.com:
+`https://actifit.io/hive-177727/@hdev/<permlink>` (hive-177727 is the post's community).
+
+**Images:** every post goes out with an image. For week 19 the server made the four 1600×900
+HivePulse banners (pool / bar / friend / last call, one per post below). From week 20, each
+post carries an image spec here or its asset under `enhancements/images/social/`.
 
 **1 — the pool**
 ```
 600 HIVE is on the table in the #hivepulse SEO Contest this week. Any topic, any language: write a post that scores SEO 70+ in HivePulse and you're in. Closes 8 Dec, 12:00 UTC.
-https://peakd.com/@hdev/hivepulse-seo-contest-week-18-results-week-19-open
+https://actifit.io/hive-177727/@hdev/hivepulse-seo-contest-week-18-results-week-19-open
 ```
 
 **2 — the bar is low**
 ```
 No prompt, no theme. The only bar in the #hivepulse contest is an SEO score of 70, and the extension shows yours live while you write. Five entries unlocks 600 HIVE this week.
-https://peakd.com/@hdev/hivepulse-seo-contest-week-18-results-week-19-open
+https://actifit.io/hive-177727/@hdev/hivepulse-seo-contest-week-18-results-week-19-open
 ```
 
 **3 — bring a friend**
 ```
 Know someone who writes good posts on Hive? The #hivepulse SEO Contest pays 600 HIVE this week if five people enter. Tag them 👇
-https://peakd.com/@hdev/hivepulse-seo-contest-week-18-results-week-19-open
+https://actifit.io/hive-177727/@hdev/hivepulse-seo-contest-week-18-results-week-19-open
 ```
 
 **4 — last call (7 or 8 Dec)**
 ```
 Last call: the #hivepulse SEO Contest closes 8 Dec at 12:00 UTC. 600 HIVE pool, SEO 70 to qualify, and your score is visible before you publish.
-https://peakd.com/@hdev/hivepulse-seo-contest-week-18-results-week-19-open
+https://actifit.io/hive-177727/@hdev/hivepulse-seo-contest-week-18-results-week-19-open
 ```
 
 Tag past entrants (for example @vaneex and @nabbas0786) on the bring-a-friend post. Tag a few writers by

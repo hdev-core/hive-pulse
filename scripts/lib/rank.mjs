@@ -84,6 +84,41 @@ export const withRollover = (tier, carried = 0) => {
 };
 
 /**
+ * Partial payout, EFFECTIVE FROM CONTEST WEEK 20 (round opening 8 December 2026), announced in
+ * the week 19 results post and the post that opens week 20.
+ *
+ * A field of 3-4 qualifying entries is paid HALF of what five entrants would have earned with
+ * the same carry, and the other half carries into the next round (still capped at
+ * ROLLOVER_CAP). So a plain round pays 150 (75 / 50 / 25) and carries 150; a round that came
+ * in with 300 pays 300 (150 / 100 / 50) and carries 300. Five entrants still pay the whole
+ * pool, so bringing the fifth person stays worth it.
+ *
+ * Why: weeks 10-18 drew 2-6 entries, and the all-or-nothing rule meant a writer who saw two
+ * entries by midweek might earn zero, so they skipped the round and it fell short again.
+ * Raised by @nabbas0786 on Discord, 2 December 2026. A per-entrant participation bonus was
+ * considered and rejected: paying everyone who qualifies rewards volume and makes alt
+ * accounts worth running, which a minimum field cannot defend against.
+ */
+export const PARTIAL_MIN = 3;
+export const PARTIAL_FROM_WEEK = 20;
+
+/** Whether a field of n qualifying entries in contest week `week` takes the partial tier. */
+export const isPartialRound = (n, week) =>
+  n >= PARTIAL_MIN && n < MIN_ENTRANTS && week >= PARTIAL_FROM_WEEK;
+
+/**
+ * Half of what a field of five would be paid with this carry, and what carries on.
+ * The total is exact: rounding is taken out of first place, as in withRollover.
+ */
+export const partialPayout = (carried = 0) => {
+  const whole = withRollover(tierFor(MIN_ENTRANTS), carried);
+  const pool = Math.floor(whole.pool / 2);
+  const slots = whole.slots.map(s => Math.round(s / 2));
+  slots[0] += pool - slots.reduce((a, b) => a + b, 0);
+  return { pool, slots, carryOut: Math.min(whole.pool - pool, ROLLOVER_CAP) };
+};
+
+/**
  * Split the prize slots across ranked entries, sharing equally within a tied group.
  *
  * Replaces breaking ties on publication time, which had decided the top of the board four

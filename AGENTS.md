@@ -10,7 +10,7 @@ Chrome Extension (Manifest V3) — not a standard web app. The popup and side pa
 - `npm run dev` — Vite dev server (useful for UI work, but Chrome extension APIs require the built extension)
 - `npm run preview` — preview production build locally
 
-- `npm test` — vitest, 233 tests covering the scoring engines, URL helpers, tag scanner, the contest ranking rule, the prize structure and rollover, that the judge is wired to the prize library, the chat-session identity gate, and the readability block splitter
+- `npm test` — vitest, 294 tests covering the scoring engines, URL helpers, tag scanner, the contest ranking rule, the prize structure and rollover, that the judge is wired to the prize library, the chat-session identity gate, and the readability block splitter
 - `npx tsc --noEmit` — typecheck
 
 No lint or format command. No CI pipeline, so the checks above are run by hand.
@@ -22,6 +22,9 @@ The weekly SEO contest is judged with `scripts/judge-contest.mjs`. Before runnin
 1. Put one submitted Hive URL or `@author/permlink` per line in an entries file.
 2. Set `WINDOW_START` and `WINDOW_END` in the script to the contest's published UTC window.
 3. **Set `CARRIED_FORWARD`** to the pool a previous round carried in, or 0 on a normal round.
+   The judge prints the exact figure at the end of a short round. From week 20 a field of 3-4
+   is a partial round: it pays half (150 = 75 / 50 / 25 on a plain round) and carries the other
+   half, so the carry is not always 300 (`partialPayout` in `scripts/lib/rank.mjs`).
 4. Run `node scripts/judge-contest.mjs entries-weekN.txt` from the repository root.
 5. Review `contest-results.csv`, then archive it as `contest-results-weekN.csv` before the next round.
 6. **Run `node scripts/check-proposal.mjs` before writing the announcement post**, and carry

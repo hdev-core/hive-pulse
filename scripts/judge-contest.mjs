@@ -63,7 +63,7 @@ const CARRIED_FORWARD = 0;               // week 17 reached five entrants and pa
 // Scoring engine lives in ./lib/seo-score.mjs — shared with scripts/score-post.mjs so the
 // two tools can never disagree. Keep that file in sync with compose.ts.
 import { analyze, autoDetectKeyword, readability, KW_STOP} from './lib/seo-score.mjs';
-import { byRank, easeGap, tierFor, withRollover, allocatePrizes, MIN_ENTRANTS, ROLLOVER_CAP } from './lib/rank.mjs';
+import { byRank, easeGap, tierFor, withRollover, allocatePrizes, isPartialRound, partialPayout, MIN_ENTRANTS, ROLLOVER_CAP, PARTIAL_MIN, PARTIAL_FROM_WEEK } from './lib/rank.mjs';
 import { getPost } from './lib/hive-rpc.mjs';
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -245,10 +245,10 @@ const main = async () => {
       if (prevQualified && prevQualified < MIN_ENTRANTS) {
         console.error('');
         console.error(`  REFUSING TO RUN: ${prevFile} records ${prevQualified} qualifying`);
-        console.error(`  entries, below the minimum of ${MIN_ENTRANTS}. That round paid nothing and`);
-        console.error('  its pool rolled into this one - but CARRIED_FORWARD is 0, so this run');
+        console.error(`  entries, below the minimum of ${MIN_ENTRANTS}. That round paid nothing (or, from`);
+        console.error(`  week ${PARTIAL_FROM_WEEK}, half) and the rest rolled into this one - but CARRIED_FORWARD is 0, so this run`);
         console.error('  would pay the base tier and short the round. Set CARRIED_FORWARD to the');
-        console.error('  pool that round announced, or pass --no-rollover if it was genuinely');
+        console.error("  carry that round's judge printed, or pass --no-rollover if it was genuinely");
         console.error('  paid out another way.');
         console.error('');
         process.exit(1);
@@ -258,20 +258,30 @@ const main = async () => {
 
   const base  = tierFor(qualified.length);
   const carry = process.argv.includes('--no-rollover') ? 0 : CARRIED_FORWARD;
-  const tier  = withRollover(base, carry);
+  const weekNo = weekOfFile ? Number(weekOfFile[1]) : NaN;
+  const partial = isPartialRound(qualified.length, weekNo);
+  const tier  = partial ? partialPayout(carry) : withRollover(base, carry);
+  if (!weekOfFile && qualified.length >= PARTIAL_MIN && qualified.length < MIN_ENTRANTS)
+    console.error(`
+  !! the entries file name carries no week number, so the ${PARTIAL_MIN}-${MIN_ENTRANTS - 1} entrant tier`
+      + ` (from week ${PARTIAL_FROM_WEEK}) was NOT applied. Name it entries-weekN.txt and re-run.`);
   console.log(`\n── Prizes (${qualified.length} qualifying ${qualified.length === 1 ? 'entry' : 'entries'}) ──`);
 
   if (!qualified.length) {
     console.log('  (no qualifying entries)');
   } else if (!tier.pool) {
     console.log(`  NO PAYOUT — ${qualified.length} qualifying entries, and the published`);
-    console.log(`  threshold is ${MIN_ENTRANTS}. The pool rolls into the next round.`);
+    console.log(`  threshold is ${MIN_ENTRANTS}. The pool rolls into the next round:`
+      + ` set CARRIED_FORWARD = ${Math.min(tierFor(MIN_ENTRANTS).pool + carry, ROLLOVER_CAP)} for week ${weekNo + 1 || 'N+1'}.`);
     console.log('  Every qualifying entry is still scored, listed, upvoted and reblogged.');
   } else {
     const paid = allocatePrizes(qualified, tier.slots);
     const medals = ['🥇', '🥈', '🥉'];
+    if (partial)
+      console.log(`  PARTIAL PAYOUT — ${qualified.length} qualifying entries is the ${PARTIAL_MIN}-${MIN_ENTRANTS - 1} tier:`
+        + ` half the pool is paid, ${tier.carryOut} HIVE carries. Set CARRIED_FORWARD = ${tier.carryOut} for week ${weekNo + 1}.`);
     console.log(`  pool ${tier.pool} HIVE · slots ${tier.slots.join(' / ')}`
-      + (tier.pool !== base.pool
+      + (!partial && tier.pool !== base.pool
           ? `   (${base.pool} base + ${Math.min(carry, ROLLOVER_CAP)} carried forward`
             + `${carry > ROLLOVER_CAP ? `, capped from ${carry}` : ''})`
           : ''));

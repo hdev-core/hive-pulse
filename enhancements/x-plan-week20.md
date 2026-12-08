@@ -77,3 +77,29 @@ https://peakd.com/me/proposals/391
 ```
 
 ---
+
+## Discord announcement
+
+**#announcements** - attach `enhancements/images/contest-week20-cover.jpg` to the message.
+
+```text
+**🏆 HivePulse SEO Contest — week 20 is open at 600 HIVE, and now 3 entries get paid 🎉**
+
+Week 19 was painful 😭 **@nursejoe, @jaybee2, @nabbas0786 and @itx.wardah all scored a perfect 200/200**, and the contest needs five to pay. The fifth post landed **50 minutes after the deadline**. So close.
+
+**So we changed the rule. From week 20:**
+• **5+ entries** → the full **600 HIVE** (300 · 200 · 100)
+• **3 or 4 entries** → **300 HIVE** (150 · 100 · 50), and the rest rolls on
+• **Fewer than 3** → the pool rolls over, as before
+No more perfect posts going home empty-handed 💯
+
+**Week 19 still paid out where it could:** 🤝 @nursejoe brought his cousin @jaybee2, whose first entry scored 200/200, so **they each got 25 HIVE**. 🐦 @nabbas0786 won the **50 HIVE X prize** with the most-liked quote-RT.
+
+⏰ **Week 20 closes 15 December, 12:00 UTC**, and the time your post is PUBLISHED is what counts. Tag #hivepulse and comment with your link. Bring a writer: 25 HIVE each way when their first entry qualifies.
+
+👉 https://actifit.io/hive-177727/@hdev/hivepulse-seo-contest-week-19-results-week-20-open
+
+**Our DHF proposal is funded and paying** 🙏 Thank you to everyone who voted. The margin is narrow (about 1.4%), so if you think the work stands up, a vote keeps it funded. It costs nothing, can be withdrawn any time, and has nothing to do with the contest.
+
+🗳️ **Vote proposal 391:** [PeakD](https://peakd.com/me/proposals/391) · [Ecency](https://ecency.com/proposals/391) · [Hive wallet](https://wallet.hive.blog/proposals) · [HiveSigner](https://hivesigner.com/sign/update_proposal_votes?proposal_ids=%5B%22391%22%5D&approve=true)
+```

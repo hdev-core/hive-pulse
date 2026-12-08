@@ -120,7 +120,7 @@
    if the stated total does not match the sum of the transfers.
    ══════════════════════════════════════════════════════════════════════════════ */
 const ROUND = {
-  label:  'Week 19 - below threshold; referral bonus + X prize',
+  label:  'Week 19 - X prize only (referrals already sent)',
   window: '1 December - 8 December 2026, 12:00 UTC',
   post:   'https://actifit.io/hive-177727/@hdev/hivepulse-seo-contest-week-18-results-week-19-open',
   // Four qualifying entrants against a published minimum of five, so under the week 19 post
@@ -132,7 +132,7 @@ const ROUND = {
   // (new to the contest, account created by @nursejoe on 3 Dec) named @nursejoe and scored
   // 200/200. Referrals SENT 8 Dec 13:57 UTC (verified on chain). X prize: @nabbas0786 6 likes
   // vs @itx.wardah 1, counted by the owner on 8 Dec; paid even though the pool was not.
-  expectedTotal: 100,
+  expectedTotal: 50,
   memoTag: 'HivePulse week 19',
 };
 
@@ -143,13 +143,10 @@ const CURATION = [
   { place:'qualified', seo:100, geo:100, author:'itx.wardah', permlink:'best-but-last-shopping-day--found-all-3-outfits-today' },
 ];
 
+// The two referral transfers (25 -> @nursejoe, 25 -> @jaybee2) were SENT 8 Dec 13:57 UTC,
+// block 112,346,114, tx 58e8ed1a49. They are removed here because "Send rewards" broadcasts
+// EVERY row below - the "SENT" pill is a warning only and does not skip anything.
 const PAYMENTS = [
-  { to:'nursejoe', amount:25,
-    parts:[['Referral - brought @jaybee2, whose entry qualified', 25]],
-    memo:'HivePulse week 19: 25 HIVE referral bonus. You brought @jaybee2 to the contest and his first entry scored 200/200. Thank you for growing the field.' },
-  { to:'jaybee2', amount:25,
-    parts:[['Referral - new entrant, referred by @nursejoe, entry qualified', 25]],
-    memo:'HivePulse week 19: 25 HIVE welcome bonus. Your first entry scored a perfect 200/200 and you named @nursejoe as your referrer. Week 20 is open - see you there.' },
   { to:'nabbas0786', amount:50,
     parts:[['X prize - most engaged quote-retweet of the week 19 announcement', 50]],
     memo:'HivePulse week 19: 50 HIVE X prize. Your quote-retweet of the week 19 announcement drew the most engagement (6 likes). Thank you for spreading the word. Week 20 is open, and three entries now pay.' },
@@ -295,6 +292,7 @@ async function checkState(){
     PAYMENTS.forEach((p,i) => {
       const hit = sent.get(p.to);
       const e = $('pay'+i);
+      p._sent = !!hit;
       if (!hit){ e.className = 'pill idle'; e.textContent = 'not sent'; return; }
       const expected = fmt(p.amount) + ' HIVE';
       const day = hit.when.slice(0,10);
@@ -381,6 +379,16 @@ $('arm').oninput = e => {
 
 $('btnPay').onclick = async () => {
   if (!PAYMENTS.length) return alert('Nothing to send this round.');
+  // Send broadcasts EVERY row, so a row already on chain would be paid twice (week 19: the
+  // referrals went out first and the X prize was added afterwards). Refuse instead.
+  if (!stateChecked)
+    return alert('Press "Re-check on-chain state" first. Without it this cannot tell which transfers were already sent.');
+  if (PAYMENTS.some(p => p._sent === undefined))
+    return alert('The transfer history check did not complete. Re-check on-chain state before sending.');
+  const dup = PAYMENTS.filter(p => p._sent);
+  if (dup.length) return alert('Refusing to send: ' + dup.map(p => '@'+p.to).join(', ')
+    + ' already received a transfer tagged "' + ROUND.memoTag + '". Remove those rows from PAYMENTS '
+    + '(and lower expectedTotal) so only the unpaid rows remain, then reload.');
   const me = acct();
   const total = PAYMENTS.reduce((a,p)=>a+p.amount,0);
 

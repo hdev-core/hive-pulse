@@ -120,26 +120,36 @@
    if the stated total does not match the sum of the transfers.
    ══════════════════════════════════════════════════════════════════════════════ */
 const ROUND = {
-  label:  'Week 18 - below threshold, curation only',
-  window: '24 November - 1 December 2026, 12:00 UTC',
-  post:   'https://actifit.io/hive-177727/@hdev/hivepulse-seo-contest-week-17-results-week-18-open',
-  // Three entrants against a published minimum of five, so under the rule in the week 18
-  // post ("Fewer than 5: nothing - the pool rolls into week 19") NO prizes are paid and the
-  // 300 HIVE carries into week 19, which opens at 600. The same post promises every
-  // qualifying entry is still scored, listed, upvoted and reblogged - that is section 1.
-  // Archived in contest-results-week18.csv.
-  expectedTotal: 0,
-  memoTag: 'HivePulse week 18',
+  label:  'Week 19 - below threshold; referral bonus only',
+  window: '1 December - 8 December 2026, 12:00 UTC',
+  post:   'https://actifit.io/hive-177727/@hdev/hivepulse-seo-contest-week-18-results-week-19-open',
+  // Four qualifying entrants against a published minimum of five, so under the week 19 post
+  // ("Fewer than 5: Nothing - the pool stays at 600 for week 20") NO prizes are paid and the
+  // pool carries (capped at +300) into week 20. The 3-4 entrant partial payout starts in
+  // week 20 and does NOT apply here. @vaneex published 12:50 UTC on 8 Dec, after the close:
+  // outside the window, not curated. Archived in contest-results-week19.csv.
+  // Rule 7 pays a referral "when your entry qualifies", independent of the pool: @jaybee2
+  // (new to the contest, account created by @nursejoe on 3 Dec) named @nursejoe and scored
+  // 200/200. The 50 HIVE X prize is NOT loaded yet - engagement must be read on X first.
+  expectedTotal: 50,
+  memoTag: 'HivePulse week 19',
 };
 
 const CURATION = [
-  { place:'qualified', seo:100, geo:100, author:'itx.wardah', permlink:'1-best-shopping-day-wedding-season-is-coming-with-perks' },
-  { place:'qualified', seo:100, geo:100, author:'vaneex',     permlink:'best-day1graduation-ceremony-2meeting-my-favorite-people' },
-  { place:'qualified', seo:100, geo:100, author:'nursejoe',   permlink:'imagine-a-world-without-internet-4-ultimate-changes-guide' },
+  { place:'qualified', seo:100, geo:100, author:'nursejoe',   permlink:'health-condition-and-marriage-5-honest-truths-to-knowguide' },
+  { place:'qualified', seo:100, geo:100, author:'nabbas0786', permlink:'splinterlands-battle-why-did-i-lose-in-6-rounds-review' },
+  { place:'qualified', seo:100, geo:100, author:'jaybee2',    permlink:'being-alone-is-powerful-5-best-truths-nobody-tells-you' },
+  { place:'qualified', seo:100, geo:100, author:'itx.wardah', permlink:'best-but-last-shopping-day--found-all-3-outfits-today' },
 ];
 
-// Nothing to send: the round is below threshold. Section 2 stays empty and cannot arm.
-const PAYMENTS = [];
+const PAYMENTS = [
+  { to:'nursejoe', amount:25,
+    parts:[['Referral - brought @jaybee2, whose entry qualified', 25]],
+    memo:'HivePulse week 19: 25 HIVE referral bonus. You brought @jaybee2 to the contest and his first entry scored 200/200. Thank you for growing the field.' },
+  { to:'jaybee2', amount:25,
+    parts:[['Referral - new entrant, referred by @nursejoe, entry qualified', 25]],
+    memo:'HivePulse week 19: 25 HIVE welcome bonus. Your first entry scored a perfect 200/200 and you named @nursejoe as your referrer. Week 20 is open - see you there.' },
+];
 
 /* ══════════════════════════════════════════════════════════════════════════════ */
 

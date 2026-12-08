@@ -60,6 +60,18 @@ const $ = id => document.getElementById(id);
 const APP_VERSION = 'hivepulse/1.19.2';
 
 const PRESETS = {
+  // Publishing week 19's results and opening week 20. Four entrants, all on 200/200, one
+  // short of five (the fifth published 50 minutes late), so no pool paid; referral + X prize
+  // paid. Announces the 3-4 entrant half-pool tier, live from week 20.
+  week20: {
+    title:       'SEO Contest Week 20: 600 HIVE, and Now 3 Entries Get Paid 🎉',
+    permlink:    'hivepulse-seo-contest-week-19-results-week-20-open',
+    community:   'hive-177727',
+    tags:        'hivepulse seo contest hive writing',
+    description: 'Four perfect 200/200 posts in week 19 and one short of a payout 😭 From week 20, three or four entries split 300 HIVE. Week 20 is open at 600.',
+    draft:       '../enhancements/week20-post-body.md',
+  },
+
   // Publishing week 18's results and opening week 19. Three entrants, all on 200/200, two
   // short of the threshold, so nothing paid and the pool rolled: week 19 opens at 600.
   // Carries the week 17 correction and the DHF "started paying" update.
@@ -159,7 +171,7 @@ const PRESETS = {
 };
 
 // ⬇ THE ONLY LINE TO CHANGE between rounds.
-const ROUND = PRESETS.week19;
+const ROUND = PRESETS.week20;
 
 const DRAFT_URL = ROUND.draft;
 const RPC = 'https://api.hive.blog';

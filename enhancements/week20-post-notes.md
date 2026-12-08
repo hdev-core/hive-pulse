@@ -20,7 +20,7 @@ Judged 8 Dec 2026, 13:50 UTC, from `develop`. Archived as `contest-results-week1
 
 ## Open before publishing
 
-1. **X prize (50 HIVE).** Two quote-tweets were submitted with entries:
+1. **DONE 8 Dec: X prize to @nabbas0786 (6 likes vs 1), owner count. Referrals + curation sent and verified on chain.** Was: X prize (50 HIVE). Two quote-tweets were submitted with entries:
    - @nabbas0786: https://x.com/nabbas_0786/status/2129680925797830721
    - @itx.wardah: https://x.com/itx_wardah/status/2130046449086026108
    Check that each quotes the announcement (https://x.com/HdevCore/status/2127811290341212263),

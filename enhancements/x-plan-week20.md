@@ -53,7 +53,7 @@ Five or more still unlocks the full 600.
 ```tweet
 Week 19's perfect four: nursejoe, jaybee2, nabbas0786 and itx.wardah.
 
-jaybee2 entered for the first time, brought by nursejoe. Both get 25 HIVE for it.
+jaybee2 entered for the first time, brought by nursejoe. Both got 25 HIVE for it, and nabbas0786 took the 50 HIVE X prize.
 ```
 
 ## 4/

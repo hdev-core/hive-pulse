@@ -29,7 +29,7 @@ We know that stings, and we are not going to bend the deadline for one entrant a
 
 ### The X prize
 
-X_PRIZE_RESULT
+Two entrants quote-retweeted the week 19 announcement and linked it in their entry. **@nabbas0786 wins the 50 HIVE** with 6 likes, against 1 for @itx.wardah. The X prize is separate from the pool, so it is paid even though the round fell short.
 
 ## New from week 20: three or four entries are paid half
 

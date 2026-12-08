@@ -120,7 +120,7 @@
    if the stated total does not match the sum of the transfers.
    ══════════════════════════════════════════════════════════════════════════════ */
 const ROUND = {
-  label:  'Week 19 - below threshold; referral bonus only',
+  label:  'Week 19 - below threshold; referral bonus + X prize',
   window: '1 December - 8 December 2026, 12:00 UTC',
   post:   'https://actifit.io/hive-177727/@hdev/hivepulse-seo-contest-week-18-results-week-19-open',
   // Four qualifying entrants against a published minimum of five, so under the week 19 post
@@ -130,8 +130,9 @@ const ROUND = {
   // outside the window, not curated. Archived in contest-results-week19.csv.
   // Rule 7 pays a referral "when your entry qualifies", independent of the pool: @jaybee2
   // (new to the contest, account created by @nursejoe on 3 Dec) named @nursejoe and scored
-  // 200/200. The 50 HIVE X prize is NOT loaded yet - engagement must be read on X first.
-  expectedTotal: 50,
+  // 200/200. Referrals SENT 8 Dec 13:57 UTC (verified on chain). X prize: @nabbas0786 6 likes
+  // vs @itx.wardah 1, counted by the owner on 8 Dec; paid even though the pool was not.
+  expectedTotal: 100,
   memoTag: 'HivePulse week 19',
 };
 
@@ -149,6 +150,9 @@ const PAYMENTS = [
   { to:'jaybee2', amount:25,
     parts:[['Referral - new entrant, referred by @nursejoe, entry qualified', 25]],
     memo:'HivePulse week 19: 25 HIVE welcome bonus. Your first entry scored a perfect 200/200 and you named @nursejoe as your referrer. Week 20 is open - see you there.' },
+  { to:'nabbas0786', amount:50,
+    parts:[['X prize - most engaged quote-retweet of the week 19 announcement', 50]],
+    memo:'HivePulse week 19: 50 HIVE X prize. Your quote-retweet of the week 19 announcement drew the most engagement (6 likes). Thank you for spreading the word. Week 20 is open, and three entries now pay.' },
 ];
 
 /* ══════════════════════════════════════════════════════════════════════════════ */

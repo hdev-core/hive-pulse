@@ -4,7 +4,7 @@
 
 ## HivePulse SEO Contest week 19 results
 
-Four entries. Four perfect scores. One short.
+Four entries. Four perfect scores. One short. 😭
 
 | Author | Post | SEO | GEO | Ease | Prize |
 |---|---|---|---|---|---|
@@ -17,21 +17,21 @@ Four entries. Four perfect scores. One short.
 
 **@nursejoe wrote the most readable post of the round** for the second week running: ease 80 over 683 words. **@jaybee2 wrote the longest**: 1,081 words at ease 68, on his first entry.
 
-### The fifth entry arrived 50 minutes late
+### The fifth entry arrived 50 minutes late ⏰
 
 @vaneex published at 12:50 UTC on 8 December. The round closed at 12:00 UTC. Rule 3 asks for the post to be published inside the window, so the entry was not counted. That is the rule we have applied in every round, and it decided this one: with @vaneex the field would have been five, and the round would have paid 600.
 
 We know that stings, and we are not going to bend the deadline for one entrant after the fact. Week 20 is open now, and the new half-pool rule below means four entries are enough to get paid.
 
-### A referral, paid
+### A referral, paid 🤝
 
 @jaybee2 entered for the first time and named @nursejoe as the person who brought him. His entry qualified, so **@nursejoe and @jaybee2 each receive 25 HIVE**, as rule 7 promises. A referral is paid on the entry, not on the pool, so it pays even in a round that falls short.
 
-### The X prize
+### The X prize 🐦
 
 Two entrants quote-retweeted the week 19 announcement and linked it in their entry. **@nabbas0786 wins the 50 HIVE** with 6 likes, against 1 for @itx.wardah. The X prize is separate from the pool, so it is paid even though the round fell short.
 
-## New from week 20: three or four entries are paid half
+## New from week 20: three or four entries are paid half 🎉
 
 @nabbas0786 told us the five-entrant minimum makes a small round feel pointless, and the numbers agree: we have had between two and six entries a week since week 10. So from week 20:
 
@@ -39,9 +39,9 @@ Two entrants quote-retweeted the week 19 announcement and linked it in their ent
 - **Three or four:** we pay **half the pool** to the top three, and the other half stays for the next round.
 - **Fewer than three:** nothing is paid and the pool rolls over, as before.
 
-This week that means **300 HIVE as 150 · 100 · 50** if three or four of you qualify. Ties split exactly as they do now.
+This week that means **300 HIVE as 150 · 100 · 50** if three or four of you qualify. Ties split exactly as they do now. No more perfect posts going home empty-handed.
 
-## Week 20 is open - 600 HIVE
+## Week 20 is open - 600 HIVE 🚀
 
 Week 19's pool carried over, so week 20 is worth 600 HIVE at five entrants.
 
@@ -79,7 +79,7 @@ Quote-retweet the Week 20 announcement tweet with your own words about your Hive
 
 **Paste the link in your entry comment.** You need an entry for it to count.
 
-👉 **This is the tweet to quote:** TWEET_URL
+👉 **This is the tweet to quote:** https://x.com/HdevCore/status/2130304348731093128
 
 ## Our DHF proposal is funded
 

@@ -1,6 +1,6 @@
 # HivePulse SEO Contest - Week 19 Results + Week 20 X Thread
 
-Anchor tweet: TWEET_URL
+Anchor tweet: https://x.com/HdevCore/status/2130304348731093128
 Hive post   : https://actifit.io/hive-177727/@hdev/hivepulse-seo-contest-week-19-results-week-20-open
 
 Post tweet 1 first, then fill its URL into this file AND into

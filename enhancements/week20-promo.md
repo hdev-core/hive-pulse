@@ -18,24 +18,24 @@ Nothing may post after 15 Dec 12:00 UTC.
 
 **1 — the new rule**
 ```
-New in the #hivepulse SEO Contest: 3 or 4 qualifying posts now get paid. 300 HIVE as 150/100/50, or the full 600 at five entries. Any topic, SEO 70 to qualify. Closes 15 Dec, 12:00 UTC.
+Four perfect posts last week, zero paid 😭 Never again: in the #hivepulse SEO Contest, 3 or 4 qualifying posts now get paid 🎉 300 HIVE as 150/100/50, or 600 at five. Closes 15 Dec, 12:00 UTC.
 https://actifit.io/hive-177727/@hdev/hivepulse-seo-contest-week-19-results-week-20-open
 ```
 
 **2 — the bar**
 ```
-No theme, no prompt. Score SEO 70+ in HivePulse and your post is in the #hivepulse contest. Last week four writers scored a perfect 200/200. 600 HIVE at five entries, 300 at three.
+No theme. No prompt. No excuses 😄 Score SEO 70+ in HivePulse and you're in the #hivepulse contest. Last week FOUR writers hit a perfect 200/200 💯 600 HIVE at five entries, 300 at three.
 https://actifit.io/hive-177727/@hdev/hivepulse-seo-contest-week-19-results-week-20-open
 ```
 
 **3 — bring a writer**
 ```
-Bring a writer to the #hivepulse SEO Contest: when their first entry qualifies, you both get 25 HIVE. Last week @nursejoe and @jaybee2 did exactly that. 600 HIVE pool this week.
+Got a cousin who writes? 👀 @nursejoe brought @jaybee2 to the #hivepulse SEO Contest and they BOTH got 25 HIVE 🤝 Bring a writer; when their first entry qualifies, you both get paid.
 https://actifit.io/hive-177727/@hdev/hivepulse-seo-contest-week-19-results-week-20-open
 ```
 
 **4 — last call**
 ```
-Last call: the #hivepulse SEO Contest closes 15 Dec at 12:00 UTC, and the time your post is published is what counts, so don't leave it to the last hour. 600 HIVE at five, 300 at three.
+⏰ Last call! The #hivepulse SEO Contest closes 15 Dec, 12:00 UTC. Last week a post landed 50 minutes late and the round missed 600 HIVE by one entry 😭 Don't be that post. 600 at 5, 300 at 3.
 https://actifit.io/hive-177727/@hdev/hivepulse-seo-contest-week-19-results-week-20-open
 ```

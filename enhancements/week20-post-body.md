@@ -1,4 +1,4 @@
-![HivePulse SEO Contest Week 20 cover: week 19 drew four perfect 200/200 posts, one short of the five needed, so week 20 opens at 600 HIVE, and from this week three or four entrants are paid half the pool](COVER_URL)
+![HivePulse SEO Contest Week 20 cover: week 19 drew four perfect 200/200 posts, one short of the five needed, so week 20 opens at 600 HIVE, and from this week three or four entrants are paid half the pool](https://usermedia.actifit.io/MXES7NEMEDNPNGHFR9SM0VWKFCUHYB)
 
 **Summary:** Four writers entered week 19 and all four scored a perfect 200/200. The contest needed five entrants to pay, so the prize pool was not paid and **week 20 opens at 600 HIVE again**. **New from this week: if three or four entries qualify, we pay half the pool**, so a thin round no longer means nobody gets paid.
 

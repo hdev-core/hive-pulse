@@ -1,5 +1,11 @@
 import { BAR_MAX, BAR_TICKS, barFillPct, barTickPos } from './utils/wordBar';
 import { scanChipTags, chipLabel, CHIP_CLOSE_SEL } from './utils/tagScan';
+import { createKeywordSession } from './utils/focusKeyword';
+// The stopword set is the JUDGE's, imported rather than copied. It decides whether a focus
+// keyword scores 35 or 0, so a panel copy that drifted from the judge's would promise
+// points the contest refuses — the bug in issue #19. Only this constant is used; the rest
+// of the engine is tree-shaken out of the content-script bundle.
+import { KW_STOP } from './scripts/lib/seo-score.mjs';
 export {};
 declare const chrome: any;
 
@@ -147,23 +153,6 @@ const toPermlink = (title: string): string =>
     .replace(/^-|-$/g, '');
 
 // ── Keyword auto-detection ───────────────────────────────────────────────────
-const KW_STOP = new Set([
-  'a','an','the','and','or','but','in','on','at','to','for','of','with','by','from',
-  'into','through','during','before','after','above','below','between','up','out',
-  'off','over','under','as','if','about','like','since','until','while','although',
-  'is','are','was','were','be','been','being','have','has','had','do','does','did',
-  'will','would','could','should','may','might','shall','can','need','not','no','nor',
-  'get','make','take','use','go','come','say','tell','see','know','think','look',
-  'want','give','find','keep','let','put','feel','become','show','start','also',
-  'i','me','my','we','us','our','you','your','he','his','she','her','it','its',
-  'they','them','their','this','that','these','those','what','which','who','whom',
-  'very','really','much','just','now','then','here','there','when','where','why','how',
-  'all','any','each','every','both','than','more','most','less','only','own','same',
-  'other','such','some','few','so','yet','still','even','than','then','just',
-  'post','blog','article','update','share','today','day','time','way','thing','things',
-  'new','old','first','last','good','great','best','well','again','once','never',
-]);
-
 const autoDetectKeyword = (title: string, content: string): string => {
   const tokenize = (s: string) =>
     s.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(w => w.length > 0);
@@ -1579,8 +1568,6 @@ if (composePattern) {
   console.log('[HivePulse] Post Analyzer loaded on', location.hostname + location.pathname);
 
   let active = false;
-  let focusKeyword = '';
-  let kwSource: 'user' | 'auto' | 'none' = 'none';
   let debounce:  ReturnType<typeof setTimeout> | null = null;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -1589,31 +1576,18 @@ if (composePattern) {
   // A typed keyword used to live only in this closure, so every reload threw it away and
   // replaced it with an auto-detected one, silently. @itx.wardah reported exactly that:
   // the keyword "changes automatically with page reload", and the score moves with it.
-  // Keyed on the draft's own URL so two drafts open in two tabs cannot overwrite each
-  // other, and so returning to a post restores what you chose for THAT post.
-  const kwStoreKey = () => `hp-kw:${location.pathname}`;
-
-  const saveKeyword = (kw: string) => {
-    focusKeyword = kw;
-    kwSource = kw.trim() ? 'user' : 'none';
-    // Best effort. Storage can throw in a private window or with site data blocked, and a
-    // keyword that fails to persist must not break the panel that is still showing it.
-    try {
-      if (kw.trim()) chrome?.storage?.local?.set({ [kwStoreKey()]: kw });
-      else chrome?.storage?.local?.remove(kwStoreKey());
-    } catch { /* non-fatal */ }
-  };
-
-  // Restore before the first analysis, so a remembered keyword wins over auto-detection
-  // rather than racing it.
-  const restoreKeyword = (): Promise<void> => new Promise(resolve => {
-    try {
-      chrome?.storage?.local?.get(kwStoreKey(), (got: Record<string, string>) => {
-        const saved = got?.[kwStoreKey()];
-        if (typeof saved === 'string' && saved.trim()) { focusKeyword = saved; kwSource = 'user'; }
-        resolve();
-      });
-    } catch { resolve(); }
+  // The record is tied to the POST (its permlink), not only the URL path: every new-post
+  // editor sits at one fixed path, so a path-only key brought last week's keyword back on
+  // this week's post as if the author had typed it. See utils/focusKeyword.ts.
+  // Until the restore settles nothing is auto-detected, and the panel re-analyses the moment
+  // it lands. The first analysis runs synchronously on mount, while the restore is still in
+  // flight; waiting for the trending-tag network chain to re-render instead is what let
+  // "sister" sit where "the" belonged. kwSession.start() runs on every fresh mount.
+  const kwSession = createKeywordSession({
+    storage: () => chrome?.storage?.local,
+    path: () => location.pathname,
+    detect: autoDetectKeyword,
+    rerun: () => { if (active) safeRun(); },
   });
 
   let lastSig = '';
@@ -1656,6 +1630,8 @@ if (composePattern) {
     const { title, content, tags, metaDesc } = readMerged();
     lastInputs = { content, title, tags, metaDesc };
     lastSig = `${title.length}:${content.length}:${tags.join(',')}:${metaDesc.length}`;
+    // Resolve even when idle: a blank editor is how a new draft at the same path shows up.
+    const kw = kwSession.resolve(title, content);
     if (title.length < 3 && content.trim().length < 5) { showIdle(); return; }
     // Both fields, not either. autoDetectKeyword builds its candidates from the TITLE but
     // ranks them by how often they occur in the BODY, so running it before the body has
@@ -1663,12 +1639,8 @@ if (composePattern) {
     // Measured on @itx.wardah's week 16 post: "sister" with the body loaded, "spent days"
     // with it empty, "faiza sister" with a truncated title — three answers for one draft,
     // decided by what the editor happened to have painted when the debounce fired.
-    if (kwSource !== 'user' && title.length > 3 && content.length > 80) {
-      const detected = autoDetectKeyword(title, content);
-      if (detected) { focusKeyword = detected; kwSource = 'auto'; }
-    }
-    renderPanel(analyze(content, title, tags, metaDesc, focusKeyword), focusKeyword, kwSource === 'auto',
-      (kw) => { saveKeyword(kw); schedule(); });
+    renderPanel(analyze(content, title, tags, metaDesc, kw.kw), kw.kw, kw.source === 'auto',
+      (typed) => { kwSession.save(typed, title); schedule(); });
   };
 
   const safeRun = () => { try { runAnalysis(); } catch (e) { console.error('[HivePulse] Analysis error:', e); } };
@@ -1682,12 +1654,7 @@ if (composePattern) {
     bootstrapped = true;
     document.addEventListener('input',  schedule);
     document.addEventListener('change', schedule);
-    // Restore a remembered keyword BEFORE the first analysis is scheduled. Doing it after
-    // would let auto-detection claim kwSource first and overwrite the author's choice,
-    // which is the bug this is meant to fix rather than a new race to win.
-    restoreKeyword().finally(() => {
-      loadHiveApi().then(loadTrendingTags).then(() => { if (active) schedule(); }).catch(() => {});
-    });
+    loadHiveApi().then(loadTrendingTags).then(() => { if (active) schedule(); }).catch(() => {});
   };
 
   let mountCount = 0;
@@ -1717,6 +1684,10 @@ if (composePattern) {
       if (!isComposePage()) { removePanel(); clearInterval(pollTimer!); pollTimer = null; return; }
       // React rebuilds may have wiped our panel — guarantee a re-mount within 3s
       if (active && !document.getElementById(PANEL_ID)) { injectPanel('poll'); return; }
+      // The site's own pushState is invisible from this isolated world, so the poll is one
+      // of the few places a path change shows up. A new path is a new draft.
+      const panelFocused = !!document.activeElement && !!document.getElementById(PANEL_ID)?.contains(document.activeElement);
+      if (active && !panelFocused) void kwSession.followPath(readMerged().title);
       if (active && contentSig() !== lastSig) safeRun();
     }, 3000);
   };
@@ -1735,7 +1706,10 @@ if (composePattern) {
       if (debounce)  { clearTimeout(debounce);   debounce  = null; }
       return;
     }
-    if (isComposePage()) { if (!active) { injectPanel('initial'); startPolling(); } }
+    // A fresh mount (page load, SPA navigation back to the editor, analyzer re-enabled) is
+    // a new draft until its record says otherwise, so the keyword session restarts. The
+    // poll/observer re-mounts after a React rebuild keep `active` and are the same draft.
+    if (isComposePage()) { if (!active) { kwSession.start(); injectPanel('initial'); startPolling(); } }
     else { if (active) removePanel(); }
   };
   onAnalyzerToggle = checkAndMount;

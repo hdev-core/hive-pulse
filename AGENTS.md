@@ -10,7 +10,7 @@ Chrome Extension (Manifest V3) — not a standard web app. The popup and side pa
 - `npm run dev` — Vite dev server (useful for UI work, but Chrome extension APIs require the built extension)
 - `npm run preview` — preview production build locally
 
-- `npm test` — vitest, 359 tests covering the scoring engines, URL helpers, tag scanner, the send-recipient history parsers, the exchange memo guard and memo recall, token delegation, recent token sends, the contest ranking rule, the prize structure and rollover, that the judge is wired to the prize library, the chat-session identity gate, and the readability block splitter
+- `npm test` — vitest, 394 tests covering the scoring engines, URL helpers, tag scanner, the send-recipient history parsers, the exchange memo guard and memo recall, token delegation, recent token sends, the contest ranking rule, the prize structure and rollover, that the judge is wired to the prize library, the chat-session identity gate, the readability block splitter, and the compose panel's focus-keyword lifecycle (judge's stopword set, persistence across reload, auto-detect timing)
 - `npx tsc --noEmit` — typecheck
 
 No lint or format command. No CI pipeline, so the checks above are run by hand.

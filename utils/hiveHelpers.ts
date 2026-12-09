@@ -1411,23 +1411,28 @@ export const parseSentTokenTransfers = (ops: any[], username: string): HeTransfe
     try { json = JSON.parse(value.json); } catch { continue; }
     const raw = String(entry.timestamp || '');
     const ts = Date.parse(/[zZ]$|[+-]\d\d:?\d\d$/.test(raw) ? raw : raw + 'Z') || 0;
-    for (const action of Array.isArray(json) ? json : [json]) {
+    // Hive-Engine applies a batch in array order, so its last action is the newest.
+    for (const action of Array.isArray(json) ? [...json].reverse() : [json]) {
       const payload = action?.contractPayload;
       if (action?.contractName !== 'tokens' || action?.contractAction !== 'transfer') continue;
       const to = typeof payload?.to === 'string' ? payload.to.replace('@', '').trim().toLowerCase() : '';
       if (!to) continue;
       const memo = typeof payload?.memo === 'string' ? payload.memo : '';
-      rows.push({ from: me, to, symbol: String(payload.symbol || '').toUpperCase(), timestamp: ts, memo });
+      const quantity = payload?.quantity == null ? '' : String(payload.quantity);
+      rows.push({ from: me, to, symbol: String(payload.symbol || '').toUpperCase(), timestamp: ts, memo, quantity });
     }
   }
   return rows;
 };
 
-/** One page (up to 1,000) of `username`'s custom_json history, parsed for token sends. */
+/**
+ * One page (up to 1,000) of `username`'s custom_json history, parsed for token sends, or null
+ * when the read fails: "no sends" and "could not load" must not look the same to the user.
+ */
 export const fetchSentTokenTransfers = async (
   username: string,
   settings?: { hiveRpcNode?: string; customHiveRpcNodes?: string[]; autoSwitchHiveNode?: boolean }
-): Promise<HeTransferRow[]> => {
+): Promise<HeTransferRow[] | null> => {
   try {
     const { primary, fallback, autoSwitch } = getHiveNodes(settings);
     // operation_filter_low bitmask: custom_json = op type 18 -> 1 << 18
@@ -1435,8 +1440,9 @@ export const fetchSentTokenTransfers = async (
       { jsonrpc: '2.0', method: 'condenser_api.get_account_history', params: [username, -1, 1000, 1 << 18], id: 1 },
       primary, fallback, autoSwitch
     );
-    return parseSentTokenTransfers(data?.result || [], username);
+    if (!Array.isArray(data?.result)) return null;
+    return parseSentTokenTransfers(data.result, username);
   } catch {
-    return [];   // autocomplete only
+    return null;
   }
 };

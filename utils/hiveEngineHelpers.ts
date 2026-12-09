@@ -453,7 +453,36 @@ export const getHiveEnginePortfolioValue = async (
 };
 // ── Recipient history ──────────────────────────────────────────────────────────
 
-export interface HeTransferRow { from: string; to: string; symbol: string; timestamp?: number; memo?: string }
+/**
+ * `pending`: sent from this card this session and not yet read back from history; `after` is
+ * the newest history timestamp known when it was sent (chain time, so no local clock is
+ * involved). `unconfirmed`: still not seen after the last read-back attempt.
+ */
+export interface HeTransferRow {
+  from: string; to: string; symbol: string; timestamp?: number; memo?: string; quantity?: string;
+  pending?: boolean; unconfirmed?: boolean; after?: number;
+}
+
+/**
+ * A fresh history read, plus the local sends it does not yet contain. A local row is matched
+ * by recipient, token and quantity to a read-back row newer than its `after`, one to one, so
+ * two identical sends each need their own row. Pure, so it is tested on its own.
+ */
+export const mergePendingSends = (prev: HeTransferRow[], fresh: HeTransferRow[]): HeTransferRow[] => {
+  const used = new Set<number>();
+  const local = prev.filter(p => p.pending || p.unconfirmed).filter(p => {
+    const i = fresh.findIndex((r, k) => !used.has(k) && r.to === p.to && r.symbol === p.symbol
+      && Number(r.quantity) === Number(p.quantity) && (r.timestamp ?? 0) > (p.after ?? 0));
+    if (i < 0) return true;
+    used.add(i);
+    return false;
+  });
+  return [...local, ...fresh];
+};
+
+/** Newest chain timestamp among rows read from history (not local sends). */
+export const newestHistoryTimestamp = (rows: HeTransferRow[]): number =>
+  rows.reduce((m, r) => (r.pending || r.unconfirmed ? m : Math.max(m, r.timestamp ?? 0)), 0);
 
 /** Accounts that destroy whatever they receive. Never suggested: one mis-click burns the tokens. */
 export const BURN_ACCOUNTS = new Set(['null']);

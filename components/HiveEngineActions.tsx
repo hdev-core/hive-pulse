@@ -6,12 +6,13 @@ import {
   fetchHiveEngineHoldings, HiveEngineHolding,
   heTransferOp, heStakeOp, heUnstakeOp, heDelegateOp, heUndelegateOp,
   fetchHiveEngineDelegationsOut, HeDelegation, fetchHiveEnginePendingUnstakes, HivePendingUnstake,
-  pastTokenRecipients, HeTransferRow, BURN_ACCOUNTS,
+  pastTokenRecipients, HeTransferRow, BURN_ACCOUNTS, mergePendingSends, newestHistoryTimestamp,
 } from '../utils/hiveEngineHelpers';
 import { broadcastKeychainOp } from '../utils/keychainHelpers';
 import { assessRecipient, RiskAssessment, riskToastMessage } from '../utils/scamShield';
 import { ScamWarning } from './ScamWarning';
 import { RecipientField } from './RecipientField';
+import { RecentTokenSends } from './RecentTokenSends';
 import { MemoField, ExchangeNotice } from './MemoField';
 import { checkExchangeTokenTransfer, lastMemoTo } from '../utils/exchanges';
 
@@ -34,6 +35,8 @@ const TABS: { key: Tab; label: string; icon: React.ReactNode }[] = [
   { key: 'unstake', label: 'Unstake', icon: <ArrowDownCircle size={13} /> },
   { key: 'delegate', label: 'Delegate', icon: <Share2 size={13} /> },
 ];
+
+const REREAD_DELAYS = [3500, 10_000, 30_000, 60_000];
 
 /** Delegation needs the token to allow it, and something to delegate or take back. */
 const canDelegate = (h?: HiveEngineHolding) => !!h?.delegationEnabled && (h.stake > 0 || h.delegationsOut > 0);
@@ -59,6 +62,8 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
   userRef.current = username;
 
   const loadHoldings = useCallback(async () => {
+    // A refresh timer from before an account switch: never start a load it cannot finish.
+    if (userRef.current !== username) return;
     setLoading(true);
     const h = await fetchHiveEngineHoldings(username, settings.heRpcNode);
     if (userRef.current !== username) return;
@@ -82,17 +87,55 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
   // call on every wallet open, Tokens tab or not.
   const [wantHistory, setWantHistory] = useState(false);
   const [heRows, setHeRows] = useState<HeTransferRow[]>([]);
+  // Which account the token history was read for, and how that went. Keyed by account so a
+  // switch never shows the previous account's "loaded" state for a frame.
+  const [heLoad, setHeLoad] = useState<{ user: string; ok: boolean } | null>(null);
   const [hiveRecipients, setHiveRecipients] = useState<string[]>([]);
-  useEffect(() => { setWantHistory(false); setHeRows([]); setHiveRecipients([]); }, [username]);
+  const [heReread, setHeReread] = useState(0);   // bumped after a send to read it back
+  useEffect(() => { setWantHistory(false); setHeRows([]); setHeLoad(null); setHiveRecipients([]); setHoldings([]); }, [username]);
   const hasHoldings = holdings.length > 0;
   useEffect(() => {
     if (!wantHistory || !hasHoldings) return;
     let cancelled = false;
-    fetchSentTokenTransfers(username, settings).then(rows => { if (!cancelled) setHeRows(rows); });
+    fetchSentTokenTransfers(username, settings).then(rows => {
+      if (cancelled) return;
+      // Keep sends made while this read was in flight: it started before them, so cannot hold them.
+      if (rows) setHeRows(prev => mergePendingSends(prev, rows));
+      setHeLoad({ user: username, ok: !!rows });
+    });
+    return () => { cancelled = true; };
+  }, [wantHistory, hasHoldings, username, heReread]);
+  useEffect(() => {
+    if (!wantHistory || !hasHoldings) return;
+    let cancelled = false;
     fetchSentTransfers(username, settings)
       .then(records => { if (!cancelled && records) setHiveRecipients(transferRecipients(records, username)); });
     return () => { cancelled = true; };
   }, [wantHistory, hasHoldings, username]);
+
+  // Read sends back until history shows them. A broadcast returns before its block, and a node
+  // can lag a block or serve irreversible blocks only, so one read at 3.5 s often misses.
+  // After the last try the row says "not confirmed" rather than "pending" for good.
+  const pendingCount = heRows.filter(r => r.pending).length;
+  const unconfirmedCount = heRows.filter(r => r.unconfirmed).length;
+  const [rereadTry, setRereadTry] = useState(0);
+  useEffect(() => {
+    if (!pendingCount) return;
+    if (rereadTry >= REREAD_DELAYS.length) {
+      // Give the last read time to land before calling the row unconfirmed.
+      const t = setTimeout(() => setHeRows(prev => prev.map(r => r.pending ? { ...r, pending: false, unconfirmed: true } : r)), 10_000);
+      return () => clearTimeout(t);
+    }
+    const t = setTimeout(() => { setRereadTry(n => n + 1); setHeReread(n => n + 1); }, REREAD_DELAYS[rereadTry]);
+    return () => clearTimeout(t);
+  }, [pendingCount, rereadTry]);
+  // A slow node can be minutes behind. Keep checking unconfirmed sends every two minutes, so a
+  // transfer that did go through is not left looking failed (and paid twice).
+  useEffect(() => {
+    if (!unconfirmedCount) return;
+    const t = setInterval(() => setHeReread(n => n + 1), 120_000);
+    return () => clearInterval(t);
+  }, [unconfirmedCount]);
 
   // Dropdown order: recipients of the selected token first.
   const pastRecipients = React.useMemo(() => {
@@ -290,11 +333,15 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
     setResult(null);
     const r = await broadcastKeychainOp(username, [op], 'Active', { acknowledgedRisk: riskAcknowledged });
     setBusy(false);
+    // The account was switched while Keychain was open: this result belongs to the old one.
+    if (userRef.current !== username) return;
     if (r.success) {
       setResult({ ok: true, msg: successMsg });
       if (tab === 'send') {
         const sentTo = recipient.replace('@', '').trim().toLowerCase();
-        setHeRows(prev => [{ from: username.toLowerCase(), to: sentTo, symbol: selected.symbol, timestamp: Date.now(), memo }, ...prev]);
+        setHeRows(prev => [{ from: username.toLowerCase(), to: sentTo, symbol: selected.symbol, timestamp: Date.now(), memo, quantity,
+          pending: true, after: newestHistoryTimestamp(prev) }, ...prev]);
+        setRereadTry(0);
       }
       reset();
       onSuccess?.();
@@ -305,7 +352,8 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
     }
   };
 
-  if (loading) {
+  // Full-card loader only on the first load: the refresh after a send keeps the card in place.
+  if (loading && holdings.length === 0) {
     return (
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 flex items-center justify-center gap-2 text-slate-400">
         <Loader size={15} className="animate-spin" />
@@ -474,6 +522,11 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
           {busy ? 'Broadcasting…' : submitLabel}
         </button>
       </div>
+
+      {tab === 'send' && wantHistory && (
+        <RecentTokenSends rows={heRows} symbol={symbol} username={username}
+          status={heLoad?.user !== username ? 'loading' : heLoad.ok ? 'ok' : 'failed'} />
+      )}
     </div>
   );
 };

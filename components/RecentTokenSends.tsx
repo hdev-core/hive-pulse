@@ -69,7 +69,7 @@ export const RecentTokenSends: React.FC<RecentTokenSendsProps> = ({ rows, status
                     <span className="ml-1.5 text-[9px] font-bold px-1 py-0.5 rounded bg-amber-100 text-amber-700 align-middle">PENDING</span>
                   )}
                   {r.unconfirmed && (
-                    <span title="Not found in your history after a minute. It may not have gone through."
+                    <span title="Not in your history yet; still checking every two minutes. Check a block explorer before sending again."
                       className="ml-1.5 text-[9px] font-bold px-1 py-0.5 rounded bg-red-100 text-red-700 align-middle">NOT CONFIRMED</span>
                   )}
                 </p>

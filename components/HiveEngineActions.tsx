@@ -117,16 +117,25 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
   // can lag a block or serve irreversible blocks only, so one read at 3.5 s often misses.
   // After the last try the row says "not confirmed" rather than "pending" for good.
   const pendingCount = heRows.filter(r => r.pending).length;
+  const unconfirmedCount = heRows.filter(r => r.unconfirmed).length;
   const [rereadTry, setRereadTry] = useState(0);
   useEffect(() => {
     if (!pendingCount) return;
     if (rereadTry >= REREAD_DELAYS.length) {
-      setHeRows(prev => prev.map(r => r.pending ? { ...r, pending: false, unconfirmed: true } : r));
-      return;
+      // Give the last read time to land before calling the row unconfirmed.
+      const t = setTimeout(() => setHeRows(prev => prev.map(r => r.pending ? { ...r, pending: false, unconfirmed: true } : r)), 10_000);
+      return () => clearTimeout(t);
     }
     const t = setTimeout(() => { setRereadTry(n => n + 1); setHeReread(n => n + 1); }, REREAD_DELAYS[rereadTry]);
     return () => clearTimeout(t);
   }, [pendingCount, rereadTry]);
+  // A slow node can be minutes behind. Keep checking unconfirmed sends every two minutes, so a
+  // transfer that did go through is not left looking failed (and paid twice).
+  useEffect(() => {
+    if (!unconfirmedCount) return;
+    const t = setInterval(() => setHeReread(n => n + 1), 120_000);
+    return () => clearInterval(t);
+  }, [unconfirmedCount]);
 
   // Dropdown order: recipients of the selected token first.
   const pastRecipients = React.useMemo(() => {
@@ -324,6 +333,8 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
     setResult(null);
     const r = await broadcastKeychainOp(username, [op], 'Active', { acknowledgedRisk: riskAcknowledged });
     setBusy(false);
+    // The account was switched while Keychain was open: this result belongs to the old one.
+    if (userRef.current !== username) return;
     if (r.success) {
       setResult({ ok: true, msg: successMsg });
       if (tab === 'send') {

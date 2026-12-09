@@ -6,7 +6,7 @@ import {
   fetchHiveEngineHoldings, HiveEngineHolding,
   heTransferOp, heStakeOp, heUnstakeOp, heDelegateOp, heUndelegateOp,
   fetchHiveEngineDelegationsOut, HeDelegation, fetchHiveEnginePendingUnstakes, HivePendingUnstake,
-  pastTokenRecipients, HeTransferRow, BURN_ACCOUNTS, mergePendingSends,
+  pastTokenRecipients, HeTransferRow, BURN_ACCOUNTS, mergePendingSends, newestHistoryTimestamp,
 } from '../utils/hiveEngineHelpers';
 import { broadcastKeychainOp } from '../utils/keychainHelpers';
 import { assessRecipient, RiskAssessment, riskToastMessage } from '../utils/scamShield';
@@ -36,6 +36,8 @@ const TABS: { key: Tab; label: string; icon: React.ReactNode }[] = [
   { key: 'delegate', label: 'Delegate', icon: <Share2 size={13} /> },
 ];
 
+const REREAD_DELAYS = [3500, 10_000, 30_000, 60_000];
+
 /** Delegation needs the token to allow it, and something to delegate or take back. */
 const canDelegate = (h?: HiveEngineHolding) => !!h?.delegationEnabled && (h.stake > 0 || h.delegationsOut > 0);
 
@@ -60,6 +62,8 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
   userRef.current = username;
 
   const loadHoldings = useCallback(async () => {
+    // A refresh timer from before an account switch: never start a load it cannot finish.
+    if (userRef.current !== username) return;
     setLoading(true);
     const h = await fetchHiveEngineHoldings(username, settings.heRpcNode);
     if (userRef.current !== username) return;
@@ -99,10 +103,30 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
       if (rows) setHeRows(prev => mergePendingSends(prev, rows));
       setHeLoad({ user: username, ok: !!rows });
     });
+    return () => { cancelled = true; };
+  }, [wantHistory, hasHoldings, username, heReread]);
+  useEffect(() => {
+    if (!wantHistory || !hasHoldings) return;
+    let cancelled = false;
     fetchSentTransfers(username, settings)
       .then(records => { if (!cancelled && records) setHiveRecipients(transferRecipients(records, username)); });
     return () => { cancelled = true; };
-  }, [wantHistory, hasHoldings, username, heReread]);
+  }, [wantHistory, hasHoldings, username]);
+
+  // Read sends back until history shows them. A broadcast returns before its block, and a node
+  // can lag a block or serve irreversible blocks only, so one read at 3.5 s often misses.
+  // After the last try the row says "not confirmed" rather than "pending" for good.
+  const pendingCount = heRows.filter(r => r.pending).length;
+  const [rereadTry, setRereadTry] = useState(0);
+  useEffect(() => {
+    if (!pendingCount) return;
+    if (rereadTry >= REREAD_DELAYS.length) {
+      setHeRows(prev => prev.map(r => r.pending ? { ...r, pending: false, unconfirmed: true } : r));
+      return;
+    }
+    const t = setTimeout(() => { setRereadTry(n => n + 1); setHeReread(n => n + 1); }, REREAD_DELAYS[rereadTry]);
+    return () => clearTimeout(t);
+  }, [pendingCount, rereadTry]);
 
   // Dropdown order: recipients of the selected token first.
   const pastRecipients = React.useMemo(() => {
@@ -304,12 +328,14 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
       setResult({ ok: true, msg: successMsg });
       if (tab === 'send') {
         const sentTo = recipient.replace('@', '').trim().toLowerCase();
-        setHeRows(prev => [{ from: username.toLowerCase(), to: sentTo, symbol: selected.symbol, timestamp: Date.now(), memo, quantity, pending: true }, ...prev]);
+        setHeRows(prev => [{ from: username.toLowerCase(), to: sentTo, symbol: selected.symbol, timestamp: Date.now(), memo, quantity,
+          pending: true, after: newestHistoryTimestamp(prev) }, ...prev]);
+        setRereadTry(0);
       }
       reset();
       onSuccess?.();
       // Refresh holdings so the available maxes reflect the new state (node lags a moment).
-      setTimeout(() => { loadHoldings(); if (tab === 'send') setHeReread(n => n + 1); }, 3500);   // delegations re-read with it (effect on holdings)
+      setTimeout(() => { loadHoldings(); }, 3500);   // delegations re-read with it (effect on holdings)
     } else {
       setResult({ ok: false, msg: r.error || 'Transaction failed.' });
     }

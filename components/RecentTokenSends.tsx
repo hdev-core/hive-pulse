@@ -68,6 +68,10 @@ export const RecentTokenSends: React.FC<RecentTokenSendsProps> = ({ rows, status
                   {r.pending && (
                     <span className="ml-1.5 text-[9px] font-bold px-1 py-0.5 rounded bg-amber-100 text-amber-700 align-middle">PENDING</span>
                   )}
+                  {r.unconfirmed && (
+                    <span title="Not found in your history after a minute. It may not have gone through."
+                      className="ml-1.5 text-[9px] font-bold px-1 py-0.5 rounded bg-red-100 text-red-700 align-middle">NOT CONFIRMED</span>
+                  )}
                 </p>
                 {r.memo && <p className="text-[10px] text-slate-400 truncate italic">"{r.memo}"</p>}
                 <p className="text-[10px] text-slate-400">{formatDate(r.timestamp)}</p>
@@ -78,7 +82,7 @@ export const RecentTokenSends: React.FC<RecentTokenSendsProps> = ({ rows, status
         </div>
       )}
       {status === 'failed' && recent.length > 0 && (
-        <p className="px-4 py-2 text-[10px] text-red-500 border-t border-slate-100">Couldn't refresh from your history; showing sends from this session.</p>
+        <p className="px-4 py-2 text-[10px] text-red-500 border-t border-slate-100">Couldn't refresh; this list may be out of date.</p>
       )}
     </div>
   );

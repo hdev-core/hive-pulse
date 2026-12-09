@@ -22,7 +22,7 @@ describe('parseSentTokenTransfers keeps the quantity', () => {
 });
 
 import { formatQuantity } from '../components/RecentTokenSends';
-import { mergePendingSends } from './hiveEngineHelpers';
+import { mergePendingSends, newestHistoryTimestamp } from './hiveEngineHelpers';
 
 describe('formatQuantity', () => {
   it('trims trailing zeros and caps decimals', () => {
@@ -36,17 +36,40 @@ describe('formatQuantity', () => {
 });
 
 describe('mergePendingSends', () => {
-  const pending = { from: 'me', to: 'pal', symbol: 'BEE', quantity: '1.00000000', timestamp: 1_000_000, pending: true };
+  const pending = { from: 'me', to: 'pal', symbol: 'BEE', quantity: '1.00000000', timestamp: 9e12, pending: true, after: 1_000_000 };
   it('keeps a pending send the history read does not yet contain', () => {
     expect(mergePendingSends([pending], [])).toEqual([pending]);
   });
-  it('drops the pending copy once history shows the same send', () => {
+  it('drops the pending copy once history shows the send, whatever the local clock said', () => {
+    // timestamp 9e12 is a wildly wrong local clock; only chain time (`after`) is compared.
     const back = { from: 'me', to: 'pal', symbol: 'BEE', quantity: '1', timestamp: 1_030_000 };
     expect(mergePendingSends([pending], [back])).toEqual([back]);
   });
-  it('replaces non-pending rows wholesale with the fresh read', () => {
+  it('does not let an older identical send clear a new pending one', () => {
+    const older = { from: 'me', to: 'pal', symbol: 'BEE', quantity: '1', timestamp: 999_000 };
+    expect(mergePendingSends([pending], [older])).toEqual([pending, older]);
+  });
+  it('matches one to one: two identical sends need two history rows', () => {
+    const twin = { ...pending };
+    const back = { from: 'me', to: 'pal', symbol: 'BEE', quantity: '1', timestamp: 1_030_000 };
+    expect(mergePendingSends([pending, twin], [back])).toEqual([twin, back]);
+  });
+  it('treats a not-confirmed row like a pending one: kept until history shows it', () => {
+    const unconfirmed = { ...pending, pending: false, unconfirmed: true };
+    expect(mergePendingSends([unconfirmed], [])).toEqual([unconfirmed]);
+  });
+  it('replaces rows from an earlier read wholesale with the fresh read', () => {
     const old = { from: 'me', to: 'x', symbol: 'BEE', quantity: '1', timestamp: 1 };
     expect(mergePendingSends([old], [])).toEqual([]);
+  });
+});
+
+describe('newestHistoryTimestamp', () => {
+  it('ignores local sends', () => {
+    expect(newestHistoryTimestamp([
+      { from: 'me', to: 'a', symbol: 'BEE', timestamp: 5 },
+      { from: 'me', to: 'b', symbol: 'BEE', timestamp: 99, pending: true },
+    ])).toBe(5);
   });
 });
 

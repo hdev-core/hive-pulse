@@ -1,14 +1,16 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Send, ArrowUpCircle, ArrowDownCircle, Loader, CheckCircle, XCircle, Gamepad2 } from 'lucide-react';
+import { Send, ArrowUpCircle, ArrowDownCircle, Loader, Gamepad2 } from 'lucide-react';
 import { AppSettings } from '../types';
-import { validateHiveAccount } from '../utils/hiveHelpers';
+import { validateHiveAccount, fetchTransferHistory, fetchSentTokenTransfers, transferRecipients } from '../utils/hiveHelpers';
 import {
   fetchHiveEngineHoldings, HiveEngineHolding,
   heTransferOp, heStakeOp, heUnstakeOp,
+  pastTokenRecipients, HeTransferRow,
 } from '../utils/hiveEngineHelpers';
 import { broadcastKeychainOp } from '../utils/keychainHelpers';
 import { assessRecipient, RiskAssessment, riskToastMessage } from '../utils/scamShield';
 import { ScamWarning } from './ScamWarning';
+import { RecipientField } from './RecipientField';
 
 type Tab = 'send' | 'stake' | 'unstake';
 
@@ -59,6 +61,31 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
   const [risk, setRisk] = useState<RiskAssessment | null>(null);
   const [riskAcknowledged, setRiskAcknowledged] = useState(false);
 
+  // Who this account has sent to before: token transfers it signed on Hive, then HIVE/HBD
+  // transfers. Feeds the recipient dropdown and, as in SendForm,
+  // the trusted set for the impersonation check.
+  const [heRows, setHeRows] = useState<HeTransferRow[]>([]);
+  const [hiveRecipients, setHiveRecipients] = useState<string[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    setHeRows([]); setHiveRecipients([]);
+    fetchSentTokenTransfers(username, settings).then(rows => { if (!cancelled) setHeRows(rows); });
+    fetchTransferHistory(username, settings)
+      .then(({ records }) => { if (!cancelled) setHiveRecipients(transferRecipients(records, username)); })
+      .catch(() => { /* autocomplete only */ });
+    return () => { cancelled = true; };
+  }, [username]);
+
+  const pastRecipients = React.useMemo(() => {
+    const tokens = pastTokenRecipients(heRows, username, symbol);
+    return [...tokens, ...hiveRecipients.filter(a => !tokens.includes(a))];
+  }, [heRows, hiveRecipients, username, symbol]);
+
+  const trustedAccounts = React.useMemo(
+    () => [username.toLowerCase(), ...pastRecipients],
+    [username, pastRecipients]
+  );
+
   // Debounced recipient validation (send tab only)
   useEffect(() => {
     setRecipientValid(null);
@@ -67,7 +94,7 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
     if (tab !== 'send' || !recipient.trim() || recipient.trim().length < 3) return;
 
     // Local + synchronous: flag the risk immediately rather than after the network check.
-    setRisk(assessRecipient(recipient, [username]));
+    setRisk(assessRecipient(recipient, trustedAccounts));
 
     const t = setTimeout(async () => {
       setValidating(true);
@@ -76,7 +103,7 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
       setValidating(false);
     }, 600);
     return () => clearTimeout(t);
-  }, [recipient, tab, username]);
+  }, [recipient, tab, trustedAccounts]);
 
   const selected = holdings.find(h => h.symbol === symbol);
   const parsed = parseFloat(amount);
@@ -124,7 +151,7 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
       if (recipientValid === false) return setResult({ ok: false, msg: 'Recipient account not found.' });
 
       // Scam Shield: HE tokens are just as drainable as HIVE.
-      const currentRisk = assessRecipient(to, [username]);
+      const currentRisk = assessRecipient(to, trustedAccounts);
       if (currentRisk.level !== 'ok' && !riskAcknowledged) {
         setRisk(currentRisk);
         return setResult({ ok: false, msg: riskToastMessage(currentRisk) });
@@ -220,18 +247,15 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
         {/* Recipient (send only) */}
         {tab === 'send' && (
           <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">Recipient</label>
-            <div className="relative">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">@</span>
-              <input type="text" value={recipient} onChange={e => setRecipient(e.target.value)} placeholder="hive-username"
-                className="w-full pl-7 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 transition-all" />
-              <span className="absolute right-2.5 top-1/2 -translate-y-1/2">
-                {validating && <Loader size={14} className="animate-spin text-slate-400" />}
-                {!validating && recipientValid === true  && <CheckCircle size={14} className="text-green-500" />}
-                {!validating && recipientValid === false && <XCircle size={14} className="text-red-400" />}
-              </span>
-            </div>
-            {recipientValid === false && <p className="text-[11px] text-red-400 mt-1">Account not found on Hive</p>}
+            <RecipientField
+              value={recipient}
+              onChange={setRecipient}
+              pastRecipients={pastRecipients}
+              validating={validating}
+              valid={recipientValid}
+              settings={settings}
+              accent="purple"
+            />
             {risk && (
               <div className="mt-2">
                 <ScamWarning risk={risk} acknowledged={riskAcknowledged} onAcknowledge={setRiskAcknowledged} />

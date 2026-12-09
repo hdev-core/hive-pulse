@@ -406,3 +406,25 @@ export const getHiveEnginePortfolioValue = async (
     return { tokens: [], totalUSD: 0 };
   }
 };
+// ── Recipient history ──────────────────────────────────────────────────────────
+
+export interface HeTransferRow { from: string; to: string; symbol: string; timestamp?: number }
+
+/**
+ * Accounts `username` has sent tokens to, most recent first and without repeats. Anyone
+ * who has received `symbol` comes first, because that is who the user is most likely
+ * sending this token to again. Pure, so it is tested on its own.
+ */
+export const pastTokenRecipients = (rows: HeTransferRow[], username: string, symbol?: string): string[] => {
+  const me = username.toLowerCase();
+  const sent = rows
+    .filter(r => (r.from || '').toLowerCase() === me && r.to && r.to.toLowerCase() !== me)
+    .sort((a, b) => (b.timestamp ?? 0) - (a.timestamp ?? 0));
+  const sameToken = symbol ? sent.filter(r => r.symbol === symbol) : [];
+  const out: string[] = [];
+  for (const r of [...sameToken, ...sent]) {
+    const to = r.to.toLowerCase();
+    if (!out.includes(to)) out.push(to);
+  }
+  return out;
+};

@@ -1,4 +1,5 @@
 import { AccountStats, HiveNotification, HiveNotificationType, TransferRecord, TrendingPost, TrendingCommunity } from '../types';
+import type { HeTransferRow } from './hiveEngineHelpers';
 import { HIVE_RPC_NODES, FYP_API_BASE, BALANCE_API_BASE, HAF_STATS_API_BASE } from '../constants';
 
 const DEFAULT_HIVE_RPC_NODE = HIVE_RPC_NODES[0];
@@ -794,6 +795,17 @@ const parseOpAmount = (amount: any): string => {
 
 const PAGE_SIZE = 20;
 
+/** Accounts `username` has paid in HIVE/HBD, most recent first, without repeats. */
+export const transferRecipients = (records: TransferRecord[], username: string): string[] => {
+  const me = username.toLowerCase();
+  const seen: string[] = [];
+  for (const r of records) {
+    const to = (r.to || '').replace('@', '').toLowerCase();
+    if (to && to !== me && !seen.includes(to)) seen.push(to);
+  }
+  return seen;
+};
+
 export const fetchTransferHistory = async (
   username: string,
   settings?: { hiveRpcNode?: string; customHiveRpcNodes?: string[]; autoSwitchHiveNode?: boolean },
@@ -1335,5 +1347,57 @@ export const fetchHpVestConversion = async (
     return { vestsPerHive: totalVests / totalHive, hivePerVests: totalHive / totalVests };
   } catch {
     return null;
+  }
+};
+
+/**
+ * Hive-Engine token transfers `username` signed, read from their own Hive account history.
+ * Every Hive-Engine action is a `custom_json` on Hive, so this sees outgoing transfers only,
+ * from any frontend. Hive-Engine's own history node lists airdrops too, and on busy accounts
+ * those crowd out the user's own sends (1 outgoing in 1,000 rows on one real account).
+ * Pure, so it is tested on its own.
+ */
+export const parseSentTokenTransfers = (ops: any[], username: string): HeTransferRow[] => {
+  const me = username.toLowerCase();
+  const rows: HeTransferRow[] = [];
+  // History pages arrive oldest first; read newest first so same-second sends keep order.
+  for (const item of [...(ops || [])].reverse()) {
+    const entry = Array.isArray(item) ? item[1] : item;
+    if (!entry?.op) continue;
+    const [type, value] = Array.isArray(entry.op)
+      ? entry.op
+      : [String(entry.op.type || '').replace('_operation', ''), entry.op.value];
+    if (type !== 'custom_json' || value?.id !== 'ssc-mainnet-hive') continue;
+    if (!(value.required_auths || []).some((a: string) => a.toLowerCase() === me)) continue;
+    let json: any;
+    try { json = JSON.parse(value.json); } catch { continue; }
+    const raw = String(entry.timestamp || '');
+    const ts = Date.parse(/[zZ]$|[+-]\d\d:?\d\d$/.test(raw) ? raw : raw + 'Z') || 0;
+    for (const action of Array.isArray(json) ? json : [json]) {
+      const payload = action?.contractPayload;
+      if (action?.contractName !== 'tokens' || action?.contractAction !== 'transfer') continue;
+      const to = typeof payload?.to === 'string' ? payload.to.replace('@', '').trim().toLowerCase() : '';
+      if (!to) continue;
+      rows.push({ from: me, to, symbol: String(payload.symbol || '').toUpperCase(), timestamp: ts });
+    }
+  }
+  return rows;
+};
+
+/** One page (up to 1,000) of `username`'s custom_json history, parsed for token sends. */
+export const fetchSentTokenTransfers = async (
+  username: string,
+  settings?: { hiveRpcNode?: string; customHiveRpcNodes?: string[]; autoSwitchHiveNode?: boolean }
+): Promise<HeTransferRow[]> => {
+  try {
+    const { primary, fallback, autoSwitch } = getHiveNodes(settings);
+    // operation_filter_low bitmask: custom_json = op type 18 -> 1 << 18
+    const data = await rpcFetchWithFallback(
+      { jsonrpc: '2.0', method: 'condenser_api.get_account_history', params: [username, -1, 1000, 1 << 18], id: 1 },
+      primary, fallback, autoSwitch
+    );
+    return parseSentTokenTransfers(data?.result || [], username);
+  } catch {
+    return [];   // autocomplete only
   }
 };

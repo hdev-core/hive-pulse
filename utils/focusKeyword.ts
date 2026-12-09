@@ -79,7 +79,12 @@ export const loadKeyword = (
   if (!storage) { resolve(null); return; }
   try {
     storage.get(kwStoreKey(pathname), got => {
-      const r = got?.[kwStoreKey(pathname)] as Partial<KwRecord> | undefined;
+      const r = got?.[kwStoreKey(pathname)] as Partial<KwRecord> | string | undefined;
+      if (typeof r === 'string') {
+        try { storage.remove(kwStoreKey(pathname)); } catch { /* non-fatal */ }
+        resolve(null);
+        return;
+      }
       resolve(r && typeof r.kw === 'string' && r.kw.trim() && typeof r.permlink === 'string' && r.permlink
         ? { kw: r.kw, permlink: r.permlink } : null);
     });
@@ -130,4 +135,69 @@ export const resolveKeyword = (
     if (d) return { ...s, kw: d, source: 'auto' };
   }
   return s;
+};
+
+export interface KeywordSessionOptions {
+  storage: () => KeywordStorage | undefined;
+  path: () => string;
+  detect: (title: string, content: string) => string;
+  /** Re-analyse now. */
+  rerun: () => void;
+  timeoutMs?: number;
+}
+
+/**
+ * The panel's keyword state for ONE mounted panel. `start()` must run every time a panel
+ * mounts fresh. On PeakD, publishing navigates to the post page without a reload, which
+ * unmounts the panel; "New post" then remounts it at /publish, still without a reload. If
+ * the state from the previous post survived that, its 'user' keyword would switch
+ * auto-detect off and be re-saved under the new post's permlink — last week's keyword on
+ * this week's post again.
+ */
+export const createKeywordSession = (o: KeywordSessionOptions) => {
+  const fresh = (): KwState => ({ kw: '', source: 'none', restored: false, pending: null });
+  let state = fresh();
+  let savedPermlink = '';
+  // A restore still in flight from an earlier mount must not land on this one.
+  let generation = 0;
+
+  return {
+    /** A panel has just mounted: forget the last post, restore this path's record. */
+    start(): Promise<void> {
+      const gen = ++generation;
+      state = fresh();
+      savedPermlink = '';
+      const restore = loadKeyword(o.storage(), o.path()).then(rec => {
+        if (gen !== generation) return;
+        state = { ...state, pending: rec };
+        // Arrived after the timeout had already settled: adopt it now, not on the next
+        // keystroke or RPC round trip.
+        if (state.restored) o.rerun();
+      });
+      return settleRestore(restore, o.timeoutMs ?? 1500, () => {
+        if (gen !== generation) return;
+        state = { ...state, restored: true };
+        o.rerun();
+      });
+    },
+
+    /** The author typed (or cleared) a keyword. */
+    save(typed: string, title: string): void {
+      state = { ...state, kw: typed, source: typed.trim() ? 'user' : 'none', pending: null };
+      savedPermlink = draftPermlink(o.path(), title);
+      persistKeyword(o.storage(), o.path(), typed, savedPermlink);
+    },
+
+    /** The keyword to score this analysis with. */
+    resolve(title: string, content: string): KwState {
+      const permlink = draftPermlink(o.path(), title);
+      state = resolveKeyword(state, permlink, title, content, o.detect);
+      // The record follows the title, so retitling a draft does not orphan its keyword.
+      if (state.source === 'user' && permlink && permlink !== savedPermlink) {
+        persistKeyword(o.storage(), o.path(), state.kw, permlink);
+        savedPermlink = permlink;
+      }
+      return state;
+    },
+  };
 };

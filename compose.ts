@@ -1,8 +1,6 @@
 import { BAR_MAX, BAR_TICKS, barFillPct, barTickPos } from './utils/wordBar';
 import { scanChipTags, chipLabel, CHIP_CLOSE_SEL } from './utils/tagScan';
-import {
-  persistKeyword, loadKeyword, draftPermlink, settleRestore, resolveKeyword, type KwState,
-} from './utils/focusKeyword';
+import { createKeywordSession } from './utils/focusKeyword';
 // The stopword set is the JUDGE's, imported rather than copied. It decides whether a focus
 // keyword scores 35 or 0, so a panel copy that drifted from the judge's would promise
 // points the contest refuses — the bug in issue #19. Only this constant is used; the rest
@@ -1570,10 +1568,6 @@ if (composePattern) {
   console.log('[HivePulse] Post Analyzer loaded on', location.hostname + location.pathname);
 
   let active = false;
-  // `restored` stays false until the remembered keyword has been read, and resolveKeyword
-  // auto-detects nothing before then (utils/focusKeyword.ts).
-  let kwState: KwState = { kw: '', source: 'none', restored: false, pending: null };
-  let savedPermlink = '';
   let debounce:  ReturnType<typeof setTimeout> | null = null;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -1585,16 +1579,16 @@ if (composePattern) {
   // The record is tied to the POST (its permlink), not only the URL path: every new-post
   // editor sits at one fixed path, so a path-only key brought last week's keyword back on
   // this week's post as if the author had typed it. See utils/focusKeyword.ts.
-  const kwStorage = () => chrome?.storage?.local;
-
-  const saveKeyword = (typed: string) => {
-    kwState = { ...kwState, kw: typed, source: typed.trim() ? 'user' : 'none', pending: null };
-    savedPermlink = draftPermlink(location.pathname, lastInputs?.title ?? '');
-    persistKeyword(kwStorage(), location.pathname, typed, savedPermlink);
-  };
-
-  const restoreKeyword = (): Promise<void> =>
-    loadKeyword(kwStorage(), location.pathname).then(rec => { kwState = { ...kwState, pending: rec }; });
+  // Until the restore settles nothing is auto-detected, and the panel re-analyses the moment
+  // it lands. The first analysis runs synchronously on mount, while the restore is still in
+  // flight; waiting for the trending-tag network chain to re-render instead is what let
+  // "sister" sit where "the" belonged. kwSession.start() runs on every fresh mount.
+  const kwSession = createKeywordSession({
+    storage: () => chrome?.storage?.local,
+    path: () => location.pathname,
+    detect: autoDetectKeyword,
+    rerun: () => { if (active) safeRun(); },
+  });
 
   let lastSig = '';
   const contentSig = () =>
@@ -1643,15 +1637,9 @@ if (composePattern) {
     // Measured on @itx.wardah's week 16 post: "sister" with the body loaded, "spent days"
     // with it empty, "faiza sister" with a truncated title — three answers for one draft,
     // decided by what the editor happened to have painted when the debounce fired.
-    const permlink = draftPermlink(location.pathname, title);
-    kwState = resolveKeyword(kwState, permlink, title, content, autoDetectKeyword);
-    // The record follows the title, so retitling a draft does not orphan its keyword.
-    if (kwState.source === 'user' && permlink && permlink !== savedPermlink) {
-      persistKeyword(kwStorage(), location.pathname, kwState.kw, permlink);
-      savedPermlink = permlink;
-    }
-    renderPanel(analyze(content, title, tags, metaDesc, kwState.kw), kwState.kw, kwState.source === 'auto',
-      (typed) => { saveKeyword(typed); schedule(); });
+    const kw = kwSession.resolve(title, content);
+    renderPanel(analyze(content, title, tags, metaDesc, kw.kw), kw.kw, kw.source === 'auto',
+      (typed) => { kwSession.save(typed, title); schedule(); });
   };
 
   const safeRun = () => { try { runAnalysis(); } catch (e) { console.error('[HivePulse] Analysis error:', e); } };
@@ -1665,16 +1653,7 @@ if (composePattern) {
     bootstrapped = true;
     document.addEventListener('input',  schedule);
     document.addEventListener('change', schedule);
-    // injectPanel runs the first analysis synchronously, right after this, while the
-    // restore is still in flight. That analysis auto-detects nothing (kwState.restored is
-    // false), and the panel re-analyses the moment the restore lands. Waiting for the
-    // trending-tag network chain instead is what let "sister" sit where "the" belonged.
-    settleRestore(restoreKeyword(), 1500, () => {
-      kwState = { ...kwState, restored: true };
-      if (active) safeRun();
-    }).finally(() => {
-      loadHiveApi().then(loadTrendingTags).then(() => { if (active) schedule(); }).catch(() => {});
-    });
+    loadHiveApi().then(loadTrendingTags).then(() => { if (active) schedule(); }).catch(() => {});
   };
 
   let mountCount = 0;
@@ -1722,7 +1701,10 @@ if (composePattern) {
       if (debounce)  { clearTimeout(debounce);   debounce  = null; }
       return;
     }
-    if (isComposePage()) { if (!active) { injectPanel('initial'); startPolling(); } }
+    // A fresh mount (page load, SPA navigation back to the editor, analyzer re-enabled) is
+    // a new draft until its record says otherwise, so the keyword session restarts. The
+    // poll/observer re-mounts after a React rebuild keep `active` and are the same draft.
+    if (isComposePage()) { if (!active) { kwSession.start(); injectPanel('initial'); startPolling(); } }
     else { if (active) removePanel(); }
   };
   onAnalyzerToggle = checkAndMount;

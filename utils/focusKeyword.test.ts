@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   shouldAutoDetect, kwStoreKey, persistKeyword, loadKeyword, draftPermlink, settleRestore,
-  resolveKeyword, type KeywordStorage, type KwState,
+  resolveKeyword, createKeywordSession, type KeywordStorage, type KwState,
 } from './focusKeyword';
 import { autoDetectKeyword, KW_STOP, analyze, toPermlink } from '../scripts/lib/seo-score.mjs';
 
@@ -106,10 +106,11 @@ describe('#19 defect 2: the keyword survives a reload, on the same post only', (
     expect(draftPermlink('/submit', 'A Brand New Title')).toBe('a-brand-new-title');
   });
 
-  it('ignores the old bare-string format, which cannot be matched to a post', async () => {
+  it('ignores the old bare-string format, which cannot be matched to a post, and removes it', async () => {
     const storage = fakeStorage();
     storage.data.set(kwStoreKey('/submit'), 'hike');
     expect(await loadKeyword(storage, '/submit')).toBeNull();
+    expect(storage.data.has(kwStoreKey('/submit'))).toBe(false);
   });
 
   it('forgets the keyword when the author clears the field', async () => {
@@ -132,15 +133,26 @@ describe('#19 defect 2: the keyword survives a reload, on the same post only', (
     expect(await loadKeyword(undefined, '/submit')).toBeNull();
   });
 
-  it('compose.ts saves and restores through these helpers, keyed by permlink', () => {
-    expect(composeSrc).toMatch(/persistKeyword\(kwStorage\(\), location\.pathname, typed, savedPermlink\)/);
-    expect(composeSrc).toMatch(/loadKeyword\(kwStorage\(\), location\.pathname\)/);
-    expect(composeSrc).toMatch(/draftPermlink\(location\.pathname, title\)/);
+  it('compose.ts keeps its keyword in a session over chrome.storage.local and the URL path', () => {
+    expect(composeSrc).toMatch(/createKeywordSession\(\{\s*storage: \(\) => chrome\?\.storage\?\.local,\s*path: \(\) => location\.pathname,/);
+    expect(composeSrc).toMatch(/kwSession\.save\(typed, title\)/);
+    expect(composeSrc).not.toMatch(/let kwState|let focusKeyword/);
   });
 });
 
 describe('#19 defect 2b: the restore does not race the first analysis', () => {
   afterEach(() => { vi.useRealTimers(); });
+
+  // A session wired the way compose.ts wires it, recording the keyword of every render.
+  const session = (storage: KeywordStorage, path: { p: string }, title: () => string, timeoutMs = 1500) => {
+    const rendered: string[] = [];
+    const s = createKeywordSession({
+      storage: () => storage, path: () => path.p, detect: autoDetectKeyword, timeoutMs,
+      rerun: () => { rendered.push(s.resolve(title(), BODY).kw); },
+    });
+    const analyse = () => rendered.push(s.resolve(title(), BODY).kw);
+    return { s, rendered, analyse };
+  };
 
   it('auto-detects nothing before the restore settles', () => {
     // Detect-then-restore is the race: injectPanel analyses synchronously while the
@@ -148,15 +160,12 @@ describe('#19 defect 2b: the restore does not race the first analysis', () => {
     expect(run(fresh(), '/submit', TITLE)).toMatchObject({ kw: '', source: 'none' });
   });
 
-  it('replays the page load: the author\'s keyword is the only one ever rendered', async () => {
+  it("replays the page load: the author's keyword is the only one ever rendered", async () => {
     const storage = fakeStorage();
     persistKeyword(storage, '/submit', 'the', toPermlink(TITLE));
-    let s = fresh();
-    const rendered: string[] = [];
-    const analyse = () => { s = run(s, '/submit', TITLE); rendered.push(s.kw); };
-    // compose.ts order: start the restore, analyse synchronously, re-analyse on settle.
-    const restore = loadKeyword(storage, '/submit').then(rec => { s = { ...s, pending: rec }; });
-    const settled = settleRestore(restore, 1500, () => { s = { ...s, restored: true }; analyse(); });
+    const { s, rendered, analyse } = session(storage, { p: '/submit' }, () => TITLE);
+    // compose.ts order: start the session, analyse synchronously, re-analyse on settle.
+    const settled = s.start();
     analyse();
     await settled;
     expect(rendered).toEqual(['', 'the']);
@@ -174,14 +183,57 @@ describe('#19 defect 2b: the restore does not race the first analysis', () => {
     expect(onSettled).toHaveBeenCalledOnce();
   });
 
-  it('compose.ts re-analyses as soon as the restore settles, not after the network chain', () => {
-    const at = composeSrc.indexOf('settleRestore(restoreKeyword()');
-    expect(at, 'compose.ts must restore through settleRestore').toBeGreaterThan(-1);
-    const net = composeSrc.indexOf('loadHiveApi()', at);
-    const cb = composeSrc.slice(at, net);
-    expect(cb).toMatch(/restored: true/);
-    expect(cb).toMatch(/if \(active\) safeRun\(\);/);
-    expect(composeSrc).toMatch(/kwState = resolveKeyword\(kwState, permlink, title, content, autoDetectKeyword\)/);
+  it('adopts a record that lands AFTER the timeout at once, not on the next keystroke', async () => {
+    vi.useFakeTimers();
+    let deliver: (() => void) | null = null;
+    const slow: KeywordStorage = {
+      get: (key, cb) => { deliver = () => cb({ [key]: { kw: 'the', permlink: toPermlink(TITLE) } }); },
+      set: () => {}, remove: () => {},
+    };
+    const { s, rendered } = session(slow, { p: '/submit' }, () => TITLE);
+    s.start();
+    await vi.advanceTimersByTimeAsync(1500);   // timed out: auto-detect takes over
+    expect(rendered.at(-1)).toBe('sister');
+    deliver!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(rendered.at(-1)).toBe('the');
+  });
+
+  it('compose.ts resolves through the session and re-analyses from its callback', () => {
+    expect(composeSrc).toMatch(/const kw = kwSession\.resolve\(title, content\);/);
+    expect(composeSrc).toMatch(/rerun: \(\) => \{ if \(active\) safeRun\(\); \}/);
+  });
+});
+
+describe('#19 defect 2c: a panel remounted by SPA navigation starts a new draft', () => {
+  // PeakD: type "the" for post A at /publish, publish. PeakD navigates to the post page
+  // WITHOUT a reload (the panel unmounts), then "New post" remounts it at /publish, still
+  // without a reload. The keyword state must not survive into post B.
+  it("does not carry post A's keyword into post B, in memory or in storage", async () => {
+    const storage = fakeStorage();
+    const path = { p: '/publish' };
+    let title = 'Week 19 Mountain Hike';
+    const s = createKeywordSession({
+      storage: () => storage, path: () => path.p, detect: autoDetectKeyword, rerun: () => {},
+    });
+
+    await s.start();                         // mount, post A
+    s.resolve(title, BODY);
+    s.save('the', title);
+    expect(s.resolve(title, BODY)).toMatchObject({ kw: 'the', source: 'user' });
+
+    path.p = '/@alice/week-19-mountain-hike'; // publish: unmount, SPA nav to the post
+    path.p = '/publish';                      // "New post": SPA nav back, remount
+    title = TITLE;
+    await s.start();
+
+    expect(s.resolve(title, BODY)).toMatchObject({ kw: 'sister', source: 'auto' });
+    // And post A's record was not re-saved under post B's permlink.
+    expect(storage.data.get(kwStoreKey('/publish'))).toEqual({ kw: 'the', permlink: 'week-19-mountain-hike' });
+  });
+
+  it('compose.ts restarts the session on every fresh mount', () => {
+    expect(composeSrc).toMatch(/if \(!active\) \{ kwSession\.start\(\); injectPanel\('initial'\);/);
   });
 });
 

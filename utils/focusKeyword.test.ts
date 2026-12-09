@@ -246,7 +246,7 @@ describe('#19 defect 2c: a panel remounted by SPA navigation starts a new draft'
 
     path.p = '/e/@alice/other-post';
     expect(s.resolve(TITLE, BODY).source).not.toBe('user'); // first analysis on the new path
-    await s.followPath();
+    await s.followPath(TITLE);
     expect(s.resolve(TITLE, BODY)).toMatchObject({ kw: 'sister', source: 'auto' });
     expect(storage.data.has(kwStoreKey('/e/@alice/other-post'))).toBe(false);
     expect(storage.data.get(kwStoreKey('/publish'))).toEqual({ kw: 'the', permlink: 'week-19-mountain-hike' });
@@ -259,12 +259,73 @@ describe('#19 defect 2c: a panel remounted by SPA navigation starts a new draft'
     });
     await s.start();
     s.save('hike', '');                       // typed before any title: nothing to restore by
-    await s.followPath();
+    await s.followPath('');
     expect(s.resolve('', BODY)).toMatchObject({ kw: 'hike', source: 'user' });
   });
 
+  const session = (storage: KeywordStorage, path: { p: string }) => createKeywordSession({
+    storage: () => storage, path: () => path.p, detect: autoDetectKeyword, rerun: () => {},
+  });
+
+  it('carries the keyword when the editor rewrites its URL for the SAME draft', async () => {
+    // /compose -> /compose/<draftId> after an autosave is the same post. Restarting here
+    // threw the author's keyword away for an auto-detected one.
+    const storage = fakeStorage();
+    const path = { p: '/compose' };
+    const s = session(storage, path);
+    await s.start();
+    s.resolve(TITLE, BODY);
+    s.save('the', TITLE);
+    path.p = '/compose/draft-8f2a';
+    expect(s.resolve(TITLE, BODY)).toMatchObject({ kw: 'the', source: 'user' });
+    expect(storage.data.get(kwStoreKey('/compose/draft-8f2a'))).toEqual({ kw: 'the', permlink: toPermlink(TITLE) });
+  });
+
+  it('treats a blank editor after a draft as a new draft at the same path', async () => {
+    // PeakD "New post" inside the 3 s poll window: /publish -> post page -> /publish with
+    // no path change ever observed. The editor going blank is the only signal.
+    const storage = fakeStorage();
+    const s = session(storage, { p: '/publish' });
+    await s.start();
+    s.resolve('Week 19 Mountain Hike', BODY);
+    s.save('the', 'Week 19 Mountain Hike');
+    s.resolve('', '');                                    // new, empty editor
+    expect(s.resolve(TITLE, BODY)).toMatchObject({ kw: 'sister', source: 'auto' });
+    // Memory only: the stored record is post A's, untouched, and not re-saved under B.
+    expect(storage.data.get(kwStoreKey('/publish'))).toEqual({ kw: 'the', permlink: 'week-19-mountain-hike' });
+  });
+
+  it('keeps a keyword typed into a blank editor before anything else', async () => {
+    const s = session(fakeStorage(), { p: '/publish' });
+    await s.start();
+    s.resolve('', '');
+    s.save('hike', '');
+    expect(s.resolve('', '')).toMatchObject({ kw: 'hike', source: 'user' });
+    expect(s.resolve(TITLE, BODY)).toMatchObject({ kw: 'hike', source: 'user' });
+  });
+
+  it('a keyword saved right after a hop to another editor belongs to the NEW draft', async () => {
+    const storage = fakeStorage();
+    const path = { p: '/publish' };
+    const s = session(storage, path);
+    await s.start();
+    s.save('the', 'Week 19 Mountain Hike');
+    path.p = '/e/@alice/other-post';
+    s.save('sister', TITLE);                 // typed before any analysis on the new path
+    await s.followPath(TITLE);
+    expect(s.resolve(TITLE, BODY)).toMatchObject({ kw: 'sister', source: 'user' });
+    expect(storage.data.get(kwStoreKey('/e/@alice/other-post'))).toEqual({ kw: 'sister', permlink: 'other-post' });
+  });
+
+  it('compose.ts resolves BEFORE the idle early-return, so a blank editor is seen', () => {
+    const resolveAt = composeSrc.indexOf('const kw = kwSession.resolve(title, content);');
+    const idleAt = composeSrc.indexOf('{ showIdle(); return; }', composeSrc.indexOf('const runAnalysis'));
+    expect(resolveAt).toBeGreaterThan(-1);
+    expect(resolveAt).toBeLessThan(idleAt);
+  });
+
   it('compose.ts follows the path from the poll', () => {
-    expect(composeSrc).toMatch(/if \(active\) void kwSession\.followPath\(\);/);
+    expect(composeSrc).toMatch(/if \(active && !panelFocused\) void kwSession\.followPath\(readMerged\(\)\.title\);/);
   });
 
   it('compose.ts restarts the session on every fresh mount', () => {

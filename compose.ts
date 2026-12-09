@@ -1630,6 +1630,8 @@ if (composePattern) {
     const { title, content, tags, metaDesc } = readMerged();
     lastInputs = { content, title, tags, metaDesc };
     lastSig = `${title.length}:${content.length}:${tags.join(',')}:${metaDesc.length}`;
+    // Resolve even when idle: a blank editor is how a new draft at the same path shows up.
+    const kw = kwSession.resolve(title, content);
     if (title.length < 3 && content.trim().length < 5) { showIdle(); return; }
     // Both fields, not either. autoDetectKeyword builds its candidates from the TITLE but
     // ranks them by how often they occur in the BODY, so running it before the body has
@@ -1637,7 +1639,6 @@ if (composePattern) {
     // Measured on @itx.wardah's week 16 post: "sister" with the body loaded, "spent days"
     // with it empty, "faiza sister" with a truncated title — three answers for one draft,
     // decided by what the editor happened to have painted when the debounce fired.
-    const kw = kwSession.resolve(title, content);
     renderPanel(analyze(content, title, tags, metaDesc, kw.kw), kw.kw, kw.source === 'auto',
       (typed) => { kwSession.save(typed, title); schedule(); });
   };
@@ -1685,7 +1686,8 @@ if (composePattern) {
       if (active && !document.getElementById(PANEL_ID)) { injectPanel('poll'); return; }
       // The site's own pushState is invisible from this isolated world, so the poll is one
       // of the few places a path change shows up. A new path is a new draft.
-      if (active) void kwSession.followPath();
+      const panelFocused = !!document.activeElement && !!document.getElementById(PANEL_ID)?.contains(document.activeElement);
+      if (active && !panelFocused) void kwSession.followPath(readMerged().title);
       if (active && contentSig() !== lastSig) safeRun();
     }, 3000);
   };

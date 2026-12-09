@@ -165,6 +165,11 @@ export const createKeywordSession = (o: KeywordSessionOptions) => {
   // two editors, and so is "New post" clicked before the 3 s poll noticed the post page.
   let startedPath: string | null = null;
   let started: Promise<void> = Promise.resolve();
+  // Whether the editor has held a draft since the last reset. A blank editor AFTER content
+  // is a new draft at the same path: PeakD "New post" clicked inside the 3 s poll window
+  // shows no path change at all. A blank editor before any content is not (the author may
+  // type the keyword first).
+  let sawContent = false;
 
   return {
     /** A panel has just mounted: forget the last post, restore this path's record. */
@@ -173,6 +178,7 @@ export const createKeywordSession = (o: KeywordSessionOptions) => {
       startedPath = o.path();
       state = fresh();
       savedPermlink = '';
+      sawContent = false;
       const restore = loadKeyword(o.storage(), o.path()).then(rec => {
         if (gen !== generation) return;
         state = { ...state, pending: rec };
@@ -189,15 +195,26 @@ export const createKeywordSession = (o: KeywordSessionOptions) => {
     },
 
     /**
-     * Restart if the URL path has moved since start(). React rebuilds on the SAME path do
-     * not restart. Resolves when the current session's restore has settled.
+     * Restart if the URL path has moved to a different POST since start(). Same path (a
+     * React rebuild) never restarts. Nor does a URL rewrite of the same draft, such as
+     * /compose -> /compose/<draftId> after an autosave: the author's keyword is carried to
+     * the new path's key instead of being thrown away. Resolves when the current
+     * session's restore has settled.
      */
-    followPath(): Promise<void> {
-      return startedPath !== null && o.path() !== startedPath ? this.start() : started;
+    followPath(title: string): Promise<void> {
+      const path = o.path();
+      if (startedPath === null || path === startedPath) return started;
+      if (state.source === 'user' && savedPermlink && draftPermlink(path, title) === savedPermlink) {
+        persistKeyword(o.storage(), path, state.kw, savedPermlink);
+        startedPath = path;
+        return started;
+      }
+      return this.start();
     },
 
     /** The author typed (or cleared) a keyword. */
     save(typed: string, title: string): void {
+      void this.followPath(title);
       state = { ...state, kw: typed, source: typed.trim() ? 'user' : 'none', pending: null };
       savedPermlink = draftPermlink(o.path(), title);
       persistKeyword(o.storage(), o.path(), typed, savedPermlink);
@@ -207,7 +224,12 @@ export const createKeywordSession = (o: KeywordSessionOptions) => {
     resolve(title: string, content: string): KwState {
       // Before anything is saved: the old draft's keyword must never be written under the
       // new path or the new permlink.
-      void this.followPath();
+      void this.followPath(title);
+      if (!title.trim() && !content.trim()) {
+        // Memory only: the stored record stays, and is matched by permlink as ever.
+        if (sawContent) { state = { ...state, kw: '', source: 'none', pending: null }; savedPermlink = ''; }
+        sawContent = false;
+      } else sawContent = true;
       const permlink = draftPermlink(o.path(), title);
       state = resolveKeyword(state, permlink, title, content, o.detect);
       // The record follows the title, so retitling a draft does not orphan its keyword.

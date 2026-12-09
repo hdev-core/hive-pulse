@@ -277,7 +277,8 @@ export const heDelegateOp = (username: string, symbol: string, to: string, quant
 export const heUndelegateOp = (username: string, symbol: string, from: string, quantity: string): any[] =>
   heCustomJson(username, 'undelegate', { symbol, from, quantity });
 
-export interface HeDelegation { symbol: string; to: string; quantity: number }
+/** `quantityRaw` is the sidechain's exact string: a float can round above it and be refused. */
+export interface HeDelegation { symbol: string; to: string; quantity: number; quantityRaw: string }
 
 /** Delegations `username` has made, all tokens (tokens.delegations). */
 export const fetchHiveEngineDelegationsOut = async (username: string, heRpcNode?: string): Promise<HeDelegation[]> => {
@@ -294,7 +295,7 @@ export const fetchHiveEngineDelegationsOut = async (username: string, heRpcNode?
     const data = await response.json();
     if (!Array.isArray(data.result)) return [];
     return data.result
-      .map((d: any) => ({ symbol: String(d.symbol || '').toUpperCase().trim(), to: String(d.to || ''), quantity: parseFloat(d.quantity) || 0 }))
+      .map((d: any) => ({ symbol: String(d.symbol || '').toUpperCase().trim(), to: String(d.to || ''), quantity: parseFloat(d.quantity) || 0, quantityRaw: String(d.quantity ?? '') }))
       .filter((d: HeDelegation) => d.symbol && d.to && d.quantity > 0)
       .sort((a: HeDelegation, b: HeDelegation) => b.quantity - a.quantity);
   } catch {

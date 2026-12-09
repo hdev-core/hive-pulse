@@ -34,8 +34,8 @@ describe('fetchHiveEngineDelegationsOut', () => {
       { symbol: 'BEE', to: 'gone', quantity: '0' },
     ] });
     expect(await fetchHiveEngineDelegationsOut('alice')).toEqual([
-      { symbol: 'BEE', to: 'big', quantity: 10 },
-      { symbol: 'BEE', to: 'small', quantity: 1 },
+      { symbol: 'BEE', to: 'big', quantity: 10, quantityRaw: '10' },
+      { symbol: 'BEE', to: 'small', quantity: 1, quantityRaw: '1' },
     ]);
   });
   it('returns [] when the node fails', async () => {

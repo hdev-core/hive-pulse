@@ -53,11 +53,18 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
   const [busy, setBusy]         = useState(false);
   const [result, setResult]     = useState<{ ok: boolean; msg: string } | null>(null);
 
+  // The card outlives an account switch (no key on it), so every async load checks the
+  // account it was for is still the one shown before writing state.
+  const userRef = React.useRef(username);
+  userRef.current = username;
+
   const loadHoldings = useCallback(async () => {
     setLoading(true);
     const h = await fetchHiveEngineHoldings(username, settings.heRpcNode);
+    if (userRef.current !== username) return;
     setHoldings(h);
-    setSymbol(prev => (prev && h.some(t => t.symbol === prev)) ? prev : (h[0]?.symbol || ''));
+    // Default to a token there is something to send, not one held only as stake or delegation.
+    setSymbol(prev => (prev && h.some(t => t.symbol === prev)) ? prev : (h.find(t => t.balance > 0) ?? h[0])?.symbol || '');
     setLoading(false);
   }, [username, settings.heRpcNode]);
 
@@ -113,11 +120,14 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
       fetchHiveEngineDelegationsOut(username, settings.heRpcNode),
       fetchHiveEnginePendingUnstakes(username, settings.heRpcNode),
     ]);
+    if (userRef.current !== username) return;
     setDelegations(d);
     setUnstakes(u);
   }, [username, settings.heRpcNode]);
   useEffect(() => { setDelegations(null); setUnstakes([]); }, [username]);
-  useEffect(() => { if (tab === 'delegate') loadDelegations(); }, [tab, loadDelegations]);
+  // Re-read with every holdings refresh: `stake` and the pending unstakes that limit what can
+  // be delegated must come from the same moment, or Max offers stake an unstake already holds.
+  useEffect(() => { if (tab === 'delegate') loadDelegations(); }, [tab, loadDelegations, holdings]);
 
   const needsRecipient = tab === 'send' || (tab === 'delegate' && delegMode === 'delegate');
 
@@ -132,15 +142,12 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
     if (!needsRecipient || !recipient.trim() || recipient.trim().length < 3) { setRisk(null); return; }
 
     // Local + synchronous: flag the risk immediately rather than after the network check.
-    // Sends only: a delegation can always be taken back, so it is not a way to lose funds.
-    if (tab === 'send') {
-      const next = assessRecipient(recipient, trustedAccounts);
-      const key = `${next.level}:${next.kind}:${next.similarTo ?? ''}`;
-      if (key !== riskKey.current) { riskKey.current = key; setRiskAcknowledged(false); }
-      setRisk(next);
-    } else {
-      setRisk(null);
-    }
+    // Delegations too: the stake comes back, but its voting and curation power goes to a
+    // lookalike until the user notices, plus the undelegation cooldown.
+    const next = assessRecipient(recipient, trustedAccounts);
+    const key = `${next.level}:${next.kind}:${next.similarTo ?? ''}`;
+    if (key !== riskKey.current) { riskKey.current = key; setRiskAcknowledged(false); }
+    setRisk(next);
 
     const t = setTimeout(async () => {
       setValidating(true);
@@ -166,6 +173,9 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
   const unstaking = unstakes.filter(u => u.symbol === symbol && u.periodsLeft > 1).reduce((a, u) => a + u.quantityLeft, 0);
   const delegatable = Math.max(0, (selected?.stake ?? 0) - unstaking);
   const undelegation = symbolDelegations.find(d => d.to === undelegFrom);
+  const undelegating = tab === 'delegate' && delegMode === 'undelegate';
+  // Amounts on these tabs come out of stake rather than the liquid balance.
+  const fromStake = tab === 'unstake' || (tab === 'delegate' && delegMode === 'delegate');
   const parsed = parseFloat(amount);
   const max = !selected ? 0
     : tab === 'unstake' ? selected.stake
@@ -214,14 +224,18 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
     if (isNaN(parsed) || parsed <= 0) return setResult({ ok: false, msg: 'Enter a valid amount.' });
     if (parsed > max) return setResult({ ok: false, msg: `Amount exceeds available ${selected.symbol}.` });
 
-    const quantity = parsed.toFixed(selected.precision);
+    // Undelegating a whole delegation: send the sidechain's own string, not a float round-trip.
+    const exactUndelegation = undelegating && undelegation && amount.trim() === undelegation.quantityRaw;
+    const quantity = exactUndelegation ? undelegation!.quantityRaw : parsed.toFixed(selected.precision);
     let op: any[];
     let successMsg: string;
 
     if (tab === 'send') {
       const to = recipient.replace('@', '').trim().toLowerCase();
       if (!to) return setResult({ ok: false, msg: 'Enter a recipient account.' });
-      if (recipientValid === false) return setResult({ ok: false, msg: 'Recipient account not found.' });
+      // Hive-Engine only checks the name's format, so tokens sent to a typo that is not a real
+      // account are gone. Wait for the existence check rather than racing its debounce.
+      if (recipientValid !== true) return setResult({ ok: false, msg: 'Recipient account not found.' });
       // Exchanges never credit Hive-Engine tokens. No override.
       if (exchangeCheck) return setResult({ ok: false, msg: exchangeCheck.message });
 
@@ -238,7 +252,12 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
       const to = cleanRecipient;
       if (!to) return setResult({ ok: false, msg: 'Enter an account to delegate to.' });
       if (to === username.toLowerCase()) return setResult({ ok: false, msg: 'You cannot delegate to yourself.' });
-      if (recipientValid === false) return setResult({ ok: false, msg: 'Account not found.' });
+      if (recipientValid !== true) return setResult({ ok: false, msg: 'Account not found.' });
+      const currentRisk = assessRecipient(to, trustedAccounts);
+      if (currentRisk.level !== 'ok' && !riskAcknowledged) {
+        setRisk(currentRisk);
+        return setResult({ ok: false, msg: riskToastMessage(currentRisk) });
+      }
       op = heDelegateOp(username, selected.symbol, to, quantity);
       successMsg = `Delegated ${quantity} ${selected.symbol} to @${to}.`;
     } else if (tab === 'delegate') {
@@ -268,7 +287,7 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
       reset();
       onSuccess?.();
       // Refresh holdings so the available maxes reflect the new state (node lags a moment).
-      setTimeout(() => { loadHoldings(); if (tab === 'delegate') loadDelegations(); }, 3500);
+      setTimeout(() => { loadHoldings(); }, 3500);   // delegations re-read with it (effect on holdings)
     } else {
       setResult({ ok: false, msg: r.error || 'Transaction failed.' });
     }
@@ -291,9 +310,9 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
   const submitLabel = tab === 'send' ? 'Send Token' : tab === 'stake' ? 'Stake Token' : tab === 'unstake' ? 'Unstake Token'
     : delegMode === 'delegate' ? 'Delegate Token' : 'Undelegate Token';
   const submitDisabled = busy || !selected || isNaN(parsed) || parsed <= 0 ||
-    (needsRecipient && (!recipient.trim() || recipientValid === false)) ||
+    (needsRecipient && (!recipient.trim() || recipientValid !== true)) ||
     (tab === 'send' && !!exchangeCheck) ||
-    (tab === 'delegate' && delegMode === 'undelegate' && !undelegation);
+    (undelegating && !undelegation);
   const availableLabel = tab === 'unstake' ? 'Staked' : tab === 'delegate' && delegMode === 'delegate' ? 'Available to delegate'
     : tab === 'delegate' ? 'Delegated' : 'Available';
   const cooldown = selected?.undelegationCooldown ?? 0;
@@ -339,8 +358,8 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
           >
             {holdings.map(h => (
               <option key={h.symbol} value={h.symbol}>
-                {h.symbol} — {(tab === 'unstake' || (tab === 'delegate' && delegMode === 'delegate') ? h.stake
-                  : tab === 'delegate' ? h.delegationsOut : h.balance).toFixed(Math.min(h.precision, 4))} available
+                {h.symbol} — {(fromStake ? h.stake : undelegating ? h.delegationsOut : h.balance).toFixed(Math.min(h.precision, 4))}{' '}
+                {fromStake ? 'staked' : undelegating ? 'delegated' : 'available'}
               </option>
             ))}
           </select>
@@ -350,7 +369,7 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
           <div className="flex bg-slate-100 rounded-lg p-0.5">
             {(['delegate', 'undelegate'] as const).map(m => (
               <button key={m} type="button" onClick={() => switchDelegMode(m)}
-                disabled={m === 'delegate' ? !(selected && selected.stake > 0) : !(selected && selected.delegationsOut > 0)}
+                disabled={m === 'delegate' ? !(delegatable > 0) : !(selected && selected.delegationsOut > 0)}
                 className={`flex-1 px-3 py-1.5 text-xs font-bold rounded-md transition-all disabled:opacity-40 ${delegMode === m ? 'bg-white shadow text-slate-800' : 'text-slate-500'}`}>
                 {m === 'delegate' ? 'Delegate' : 'Undelegate'}
               </button>
@@ -407,7 +426,8 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
             className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 transition-all" />
           <p className="text-[11px] text-slate-400 mt-1">
             {availableLabel}: {max.toFixed(Math.min(selected?.precision ?? 3, 6))} {symbol}
-            <button type="button" onClick={() => setAmount(String(max))} className="ml-2 text-purple-500 hover:underline font-semibold">Max</button>
+            <button type="button" onClick={() => setAmount(
+              undelegating && undelegation ? undelegation.quantityRaw : String(max))} className="ml-2 text-purple-500 hover:underline font-semibold">Max</button>
           </p>
         </div>
 

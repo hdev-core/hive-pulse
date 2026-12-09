@@ -5,7 +5,7 @@ import { HeTransferRow } from '../utils/hiveEngineHelpers';
 interface RecentTokenSendsProps {
   /** Token transfers this account signed, newest first. */
   rows: HeTransferRow[];
-  loaded: boolean;
+  status: 'loading' | 'ok' | 'failed';
   symbol: string;
   username: string;
 }
@@ -19,44 +19,66 @@ const formatDate = (ms?: number) => {
     d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 };
 
+/**
+ * The signed quantity for display: trailing zeros trimmed, at most 8 decimals. Anything that
+ * is not a positive finite number (Hive-Engine refuses those) shows as "?" rather than as a
+ * misleading debit like "--5".
+ */
+export const formatQuantity = (q?: string): string => {
+  const n = Number(q);
+  if (!q || !Number.isFinite(n) || n <= 0) return '?';
+  return n.toLocaleString('en-US', { maximumFractionDigits: 8, useGrouping: false });
+};
+
 /** The selected token's recent sends, mirroring the HIVE/HBD History tab. */
 export const recentSendsOf = (rows: HeTransferRow[], symbol: string, username: string, limit = LIMIT): HeTransferRow[] => {
   const me = username.toLowerCase();
+  const sym = symbol.toUpperCase();
   return rows
-    .filter(r => r.symbol === symbol.toUpperCase() && r.from.toLowerCase() === me)
+    .filter(r => r.symbol.toUpperCase() === sym && r.from.toLowerCase() === me)
     .slice(0, limit);
 };
 
-export const RecentTokenSends: React.FC<RecentTokenSendsProps> = ({ rows, loaded, symbol, username }) => {
+export const RecentTokenSends: React.FC<RecentTokenSendsProps> = ({ rows, status, symbol, username }) => {
   const recent = React.useMemo(() => recentSendsOf(rows, symbol, username), [rows, symbol, username]);
   return (
     <div className="border-t border-slate-200">
       <p className="px-4 pt-3 pb-1 text-[10px] font-bold uppercase tracking-wide text-slate-400">Recent {symbol} sends</p>
-      {!loaded && recent.length === 0 ? (
+      {recent.length > 0 && (
+        // Above the rows, not under them: the list is what was signed on Hive, and Hive-Engine
+        // applies a transfer afterwards and can still refuse it.
+        <p className="px-4 pb-1.5 text-[10px] text-amber-700">
+          As signed on Hive. Hive-Engine can still refuse a transfer, for example on a low balance.
+        </p>
+      )}
+      {status === 'loading' && recent.length === 0 ? (
         <div className="py-4 flex justify-center"><Loader size={16} className="animate-spin text-slate-300" /></div>
+      ) : status === 'failed' && recent.length === 0 ? (
+        <p className="px-4 pb-4 text-xs text-red-500">Couldn't load your recent sends. Try again later.</p>
       ) : recent.length === 0 ? (
         <p className="px-4 pb-4 text-xs text-slate-400">No {symbol} sends in your recent history.</p>
       ) : (
-        <>
-          <div className="divide-y divide-slate-100">
-            {recent.map((r, i) => (
-              <div key={`${r.to}-${r.timestamp}-${i}`} className="flex items-center gap-3 px-4 py-2.5">
-                <div className="p-1.5 rounded-full bg-red-50"><ArrowRight size={12} className="text-red-500" /></div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs font-semibold text-slate-800 truncate">To @{r.to}</p>
-                  {r.memo && <p className="text-[10px] text-slate-400 truncate italic">"{r.memo}"</p>}
-                  <p className="text-[10px] text-slate-400">{formatDate(r.timestamp)}</p>
-                </div>
-                {r.quantity && <span className="text-xs font-bold text-red-500 shrink-0">-{r.quantity} {r.symbol}</span>}
+        <div className="divide-y divide-slate-100">
+          {recent.map((r, i) => (
+            <div key={`${r.to}-${r.timestamp}-${i}`} className="flex items-center gap-3 px-4 py-2.5">
+              <div className="p-1.5 rounded-full bg-red-50"><ArrowRight size={12} className="text-red-500" /></div>
+              <div className="flex-1 min-w-0">
+                <p className="text-xs font-semibold text-slate-800 truncate">
+                  To @{r.to}
+                  {r.pending && (
+                    <span className="ml-1.5 text-[9px] font-bold px-1 py-0.5 rounded bg-amber-100 text-amber-700 align-middle">PENDING</span>
+                  )}
+                </p>
+                {r.memo && <p className="text-[10px] text-slate-400 truncate italic">"{r.memo}"</p>}
+                <p className="text-[10px] text-slate-400">{formatDate(r.timestamp)}</p>
               </div>
-            ))}
-          </div>
-          {/* Read from Hive, where the transfer is signed; Hive-Engine applies it afterwards and
-              can still refuse it (insufficient balance, a blacklisted recipient). */}
-          <p className="px-4 py-2 text-[10px] text-slate-400 border-t border-slate-100">
-            Read from your Hive account history. A transfer Hive-Engine refused still appears here.
-          </p>
-        </>
+              <span className="text-xs font-bold text-red-500 shrink-0">-{formatQuantity(r.quantity)} {r.symbol}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {status === 'failed' && recent.length > 0 && (
+        <p className="px-4 py-2 text-[10px] text-red-500 border-t border-slate-100">Couldn't refresh from your history; showing sends from this session.</p>
       )}
     </div>
   );

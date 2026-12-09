@@ -49,7 +49,7 @@ describe('parseSentTokenTransfers — token sends read from Hive account history
 
   it('reads every transfer in a batched action array', () => {
     const rows = parseSentTokenTransfers([cj(['alice'], [transfer('bob'), transfer('carol', 'LEO')])], 'alice');
-    expect(rows.map(r => r.to)).toEqual(['bob', 'carol']);
+    expect(rows.map(r => r.to)).toEqual(['carol', 'bob']);   // newest (last in the batch) first
   });
 
   it('ignores ops someone else signed, other contracts, other ids and stakes', () => {

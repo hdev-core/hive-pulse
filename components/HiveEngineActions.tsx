@@ -6,7 +6,7 @@ import {
   fetchHiveEngineHoldings, HiveEngineHolding,
   heTransferOp, heStakeOp, heUnstakeOp, heDelegateOp, heUndelegateOp,
   fetchHiveEngineDelegationsOut, HeDelegation, fetchHiveEnginePendingUnstakes, HivePendingUnstake,
-  pastTokenRecipients, HeTransferRow, BURN_ACCOUNTS,
+  pastTokenRecipients, HeTransferRow, BURN_ACCOUNTS, mergePendingSends,
 } from '../utils/hiveEngineHelpers';
 import { broadcastKeychainOp } from '../utils/keychainHelpers';
 import { assessRecipient, RiskAssessment, riskToastMessage } from '../utils/scamShield';
@@ -83,18 +83,26 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
   // call on every wallet open, Tokens tab or not.
   const [wantHistory, setWantHistory] = useState(false);
   const [heRows, setHeRows] = useState<HeTransferRow[]>([]);
-  const [heRowsLoaded, setHeRowsLoaded] = useState(false);
+  // Which account the token history was read for, and how that went. Keyed by account so a
+  // switch never shows the previous account's "loaded" state for a frame.
+  const [heLoad, setHeLoad] = useState<{ user: string; ok: boolean } | null>(null);
   const [hiveRecipients, setHiveRecipients] = useState<string[]>([]);
-  useEffect(() => { setWantHistory(false); setHeRows([]); setHeRowsLoaded(false); setHiveRecipients([]); }, [username]);
+  const [heReread, setHeReread] = useState(0);   // bumped after a send to read it back
+  useEffect(() => { setWantHistory(false); setHeRows([]); setHeLoad(null); setHiveRecipients([]); setHoldings([]); }, [username]);
   const hasHoldings = holdings.length > 0;
   useEffect(() => {
     if (!wantHistory || !hasHoldings) return;
     let cancelled = false;
-    fetchSentTokenTransfers(username, settings).then(rows => { if (!cancelled) { setHeRows(rows); setHeRowsLoaded(true); } });
+    fetchSentTokenTransfers(username, settings).then(rows => {
+      if (cancelled) return;
+      // Keep sends made while this read was in flight: it started before them, so cannot hold them.
+      if (rows) setHeRows(prev => mergePendingSends(prev, rows));
+      setHeLoad({ user: username, ok: !!rows });
+    });
     fetchSentTransfers(username, settings)
       .then(records => { if (!cancelled && records) setHiveRecipients(transferRecipients(records, username)); });
     return () => { cancelled = true; };
-  }, [wantHistory, hasHoldings, username]);
+  }, [wantHistory, hasHoldings, username, heReread]);
 
   // Dropdown order: recipients of the selected token first.
   const pastRecipients = React.useMemo(() => {
@@ -296,18 +304,19 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
       setResult({ ok: true, msg: successMsg });
       if (tab === 'send') {
         const sentTo = recipient.replace('@', '').trim().toLowerCase();
-        setHeRows(prev => [{ from: username.toLowerCase(), to: sentTo, symbol: selected.symbol, timestamp: Date.now(), memo, quantity }, ...prev]);
+        setHeRows(prev => [{ from: username.toLowerCase(), to: sentTo, symbol: selected.symbol, timestamp: Date.now(), memo, quantity, pending: true }, ...prev]);
       }
       reset();
       onSuccess?.();
       // Refresh holdings so the available maxes reflect the new state (node lags a moment).
-      setTimeout(() => { loadHoldings(); }, 3500);   // delegations re-read with it (effect on holdings)
+      setTimeout(() => { loadHoldings(); if (tab === 'send') setHeReread(n => n + 1); }, 3500);   // delegations re-read with it (effect on holdings)
     } else {
       setResult({ ok: false, msg: r.error || 'Transaction failed.' });
     }
   };
 
-  if (loading) {
+  // Full-card loader only on the first load: the refresh after a send keeps the card in place.
+  if (loading && holdings.length === 0) {
     return (
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 flex items-center justify-center gap-2 text-slate-400">
         <Loader size={15} className="animate-spin" />
@@ -478,7 +487,8 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
       </div>
 
       {tab === 'send' && wantHistory && (
-        <RecentTokenSends rows={heRows} loaded={heRowsLoaded} symbol={symbol} username={username} />
+        <RecentTokenSends rows={heRows} symbol={symbol} username={username}
+          status={heLoad?.user !== username ? 'loading' : heLoad.ok ? 'ok' : 'failed'} />
       )}
     </div>
   );

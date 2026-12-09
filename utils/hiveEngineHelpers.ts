@@ -453,7 +453,20 @@ export const getHiveEnginePortfolioValue = async (
 };
 // ── Recipient history ──────────────────────────────────────────────────────────
 
-export interface HeTransferRow { from: string; to: string; symbol: string; timestamp?: number; memo?: string; quantity?: string }
+/** `pending`: sent from this card this session, not yet read back from history. */
+export interface HeTransferRow { from: string; to: string; symbol: string; timestamp?: number; memo?: string; quantity?: string; pending?: boolean }
+
+/**
+ * A fresh history read, plus the pending sends it does not yet contain. A pending row is
+ * matched by recipient, token and quantity within two minutes of a read-back row; once the
+ * chain shows it, the pending copy goes. Pure, so it is tested on its own.
+ */
+export const mergePendingSends = (prev: HeTransferRow[], fresh: HeTransferRow[]): HeTransferRow[] => {
+  const seen = (p: HeTransferRow) => fresh.some(r =>
+    r.to === p.to && r.symbol === p.symbol && Number(r.quantity) === Number(p.quantity)
+    && Math.abs((r.timestamp ?? 0) - (p.timestamp ?? 0)) < 120_000);
+  return [...prev.filter(p => p.pending && !seen(p)), ...fresh];
+};
 
 /** Accounts that destroy whatever they receive. Never suggested: one mis-click burns the tokens. */
 export const BURN_ACCOUNTS = new Set(['null']);

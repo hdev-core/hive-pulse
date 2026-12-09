@@ -44,6 +44,7 @@ interface RecipientFieldProps {
   settings: AppSettings;
   /** Focus ring colour: the HIVE/HBD form is blue, the token form purple. */
   accent?: 'blue' | 'purple';
+  label?: string;
 }
 
 /**
@@ -51,7 +52,7 @@ interface RecipientFieldProps {
  * search across all Hive accounts. Shared by the HIVE/HBD and the Hive-Engine token forms.
  */
 export const RecipientField: React.FC<RecipientFieldProps> = ({
-  value, onChange, pastRecipients, validating, valid, settings, accent = 'blue',
+  value, onChange, pastRecipients, validating, valid, settings, accent = 'blue', label = 'Recipient',
 }) => {
   const [open, setOpen] = useState(false);
   const query = value.replace('@', '').trim().toLowerCase();
@@ -79,7 +80,7 @@ export const RecipientField: React.FC<RecipientFieldProps> = ({
 
   return (
     <div>
-      <label className="block text-xs font-semibold text-slate-600 mb-1">Recipient</label>
+      <label className="block text-xs font-semibold text-slate-600 mb-1">{label}</label>
       <div className="relative">
         <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">@</span>
         <input

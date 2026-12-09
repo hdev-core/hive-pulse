@@ -167,10 +167,12 @@ const fetchHiveEngineMarketPrices = async (symbols: string[], heRpcNode?: string
  * don't reliably carry it, so quantities are formatted against this) and
  * stakingEnabled (gates the stake/unstake actions).
  */
+interface TokenMeta { precision: number; stakingEnabled: boolean; delegationEnabled: boolean; undelegationCooldown: number }
+
 const fetchHiveEngineTokenMeta = async (
   symbols: string[],
   heRpcNode?: string
-): Promise<Record<string, { precision: number; stakingEnabled: boolean }>> => {
+): Promise<Record<string, TokenMeta>> => {
   if (symbols.length === 0) return {};
   try {
     const nodeUrl = getHeNode(heRpcNode);
@@ -184,12 +186,14 @@ const fetchHiveEngineTokenMeta = async (
       }),
     });
     const data = await response.json();
-    const out: Record<string, { precision: number; stakingEnabled: boolean }> = {};
+    const out: Record<string, TokenMeta> = {};
     if (Array.isArray(data.result)) {
       for (const t of data.result) {
         out[(t.symbol || '').toUpperCase().trim()] = {
           precision: typeof t.precision === 'number' ? t.precision : 3,
           stakingEnabled: !!t.stakingEnabled,
+          delegationEnabled: !!t.delegationEnabled,
+          undelegationCooldown: Number(t.undelegationCooldown) || 0,
         };
       }
     }
@@ -205,6 +209,9 @@ export interface HiveEngineHolding {
   stake: number;            // staked — unstakeable
   precision: number;
   stakingEnabled: boolean;  // whether stake/unstake is allowed for this token
+  delegationsOut: number;   // staked tokens delegated to others (not part of `stake`)
+  delegationEnabled: boolean;
+  undelegationCooldown: number; // days before undelegated tokens are back in `stake`
 }
 
 /**
@@ -219,8 +226,10 @@ export const fetchHiveEngineHoldings = async (username: string, heRpcNode?: stri
       symbol: (r.symbol || '').toUpperCase().trim(),
       balance: parseFloat(r.balance) || 0,
       stake: parseFloat(r.stake) || 0,
+      delegationsOut: parseFloat(r.delegationsOut) || 0,
     }))
-    .filter(h => h.symbol && (h.balance > 0 || h.stake > 0));
+    // A token whose whole stake is delegated still has to be listed, or it can never be undelegated.
+    .filter(h => h.symbol && (h.balance > 0 || h.stake > 0 || h.delegationsOut > 0));
 
   if (held.length === 0) return [];
 
@@ -230,6 +239,8 @@ export const fetchHiveEngineHoldings = async (username: string, heRpcNode?: stri
       ...h,
       precision: meta[h.symbol]?.precision ?? 3,
       stakingEnabled: !!meta[h.symbol]?.stakingEnabled,
+      delegationEnabled: !!meta[h.symbol]?.delegationEnabled,
+      undelegationCooldown: meta[h.symbol]?.undelegationCooldown ?? 0,
     }))
     .sort((a, b) => a.symbol.localeCompare(b.symbol));
 };
@@ -257,6 +268,40 @@ export const heStakeOp = (username: string, symbol: string, quantity: string, to
 
 export const heUnstakeOp = (username: string, symbol: string, quantity: string): any[] =>
   heCustomJson(username, 'unstake', { symbol, quantity });
+
+// Delegation moves staked tokens to `to` (it comes out of the sender's `stake`); undelegation
+// returns them to the sender's stake after the token's undelegationCooldown.
+export const heDelegateOp = (username: string, symbol: string, to: string, quantity: string): any[] =>
+  heCustomJson(username, 'delegate', { symbol, to, quantity });
+
+export const heUndelegateOp = (username: string, symbol: string, from: string, quantity: string): any[] =>
+  heCustomJson(username, 'undelegate', { symbol, from, quantity });
+
+/** `quantityRaw` is the sidechain's exact string: a float can round above it and be refused. */
+export interface HeDelegation { symbol: string; to: string; quantity: number; quantityRaw: string }
+
+/** Delegations `username` has made, all tokens (tokens.delegations). */
+export const fetchHiveEngineDelegationsOut = async (username: string, heRpcNode?: string): Promise<HeDelegation[]> => {
+  try {
+    const response = await fetch(getHeNode(heRpcNode), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0', method: 'find',
+        params: { contract: 'tokens', table: 'delegations', query: { from: username }, limit: 1000 },
+        id: 9,
+      }),
+    });
+    const data = await response.json();
+    if (!Array.isArray(data.result)) return [];
+    return data.result
+      .map((d: any) => ({ symbol: String(d.symbol || '').toUpperCase().trim(), to: String(d.to || ''), quantity: parseFloat(d.quantity) || 0, quantityRaw: String(d.quantity ?? '') }))
+      .filter((d: HeDelegation) => d.symbol && d.to && d.quantity > 0)
+      .sort((a: HeDelegation, b: HeDelegation) => b.quantity - a.quantity);
+  } catch {
+    return [];
+  }
+};
 
 export const heCancelUnstakeOp = (username: string, txID: string): any[] =>
   heCustomJson(username, 'cancelUnstake', { txID });

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Send, ArrowUpCircle, ArrowDownCircle, Loader, Gamepad2 } from 'lucide-react';
 import { AppSettings } from '../types';
-import { validateHiveAccount, fetchTransferHistory, fetchSentTokenTransfers, transferRecipients } from '../utils/hiveHelpers';
+import { validateHiveAccount, fetchSentTransfers, fetchSentTokenTransfers, transferRecipients } from '../utils/hiveHelpers';
 import {
   fetchHiveEngineHoldings, HiveEngineHolding,
   heTransferOp, heStakeOp, heUnstakeOp,
@@ -11,6 +11,8 @@ import { broadcastKeychainOp } from '../utils/keychainHelpers';
 import { assessRecipient, RiskAssessment, riskToastMessage } from '../utils/scamShield';
 import { ScamWarning } from './ScamWarning';
 import { RecipientField } from './RecipientField';
+import { MemoField, ExchangeNotice } from './MemoField';
+import { checkExchangeTokenTransfer, lastMemoTo } from '../utils/exchanges';
 
 type Tab = 'send' | 'stake' | 'unstake';
 
@@ -74,9 +76,8 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
     if (!wantHistory || !hasHoldings) return;
     let cancelled = false;
     fetchSentTokenTransfers(username, settings).then(rows => { if (!cancelled) setHeRows(rows); });
-    fetchTransferHistory(username, settings)
-      .then(({ records }) => { if (!cancelled) setHiveRecipients(transferRecipients(records, username)); })
-      .catch(() => { /* autocomplete only */ });
+    fetchSentTransfers(username, settings)
+      .then(records => { if (!cancelled && records) setHiveRecipients(transferRecipients(records, username)); });
     return () => { cancelled = true; };
   }, [wantHistory, hasHoldings, username]);
 
@@ -97,14 +98,19 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
   );
 
   // Debounced recipient validation (send tab only)
+  // A new recipient always needs a fresh acknowledgement; a late-arriving trusted set only
+  // does when it changes what the warning is about.
+  const riskKey = React.useRef('');
+  useEffect(() => { setRiskAcknowledged(false); riskKey.current = ''; }, [recipient, tab]);
   useEffect(() => {
     setRecipientValid(null);
-    setRisk(null);
-    setRiskAcknowledged(false);
-    if (tab !== 'send' || !recipient.trim() || recipient.trim().length < 3) return;
+    if (tab !== 'send' || !recipient.trim() || recipient.trim().length < 3) { setRisk(null); return; }
 
     // Local + synchronous: flag the risk immediately rather than after the network check.
-    setRisk(assessRecipient(recipient, trustedAccounts));
+    const next = assessRecipient(recipient, trustedAccounts);
+    const key = `${next.level}:${next.kind}:${next.similarTo ?? ''}`;
+    if (key !== riskKey.current) { riskKey.current = key; setRiskAcknowledged(false); }
+    setRisk(next);
 
     const t = setTimeout(async () => {
       setValidating(true);
@@ -116,6 +122,14 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
   }, [recipient, tab, trustedAccounts]);
 
   const selected = holdings.find(h => h.symbol === symbol);
+  const cleanRecipient = recipient.replace('@', '').trim().toLowerCase();
+  const exchangeCheck = tab === 'send' ? checkExchangeTokenTransfer(cleanRecipient) : null;
+  // Same token first: a memo is usually tied to what is sent (a game deposit, an order ID).
+  const lastMemo = React.useMemo(
+    () => lastMemoTo(heRows.filter(r => r.symbol === symbol), username, cleanRecipient)
+      ?? lastMemoTo(heRows, username, cleanRecipient),
+    [heRows, symbol, username, cleanRecipient]
+  );
   const parsed = parseFloat(amount);
   const max = !selected ? 0 : (tab === 'unstake' ? selected.stake : selected.balance);
 
@@ -159,6 +173,8 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
       const to = recipient.replace('@', '').trim().toLowerCase();
       if (!to) return setResult({ ok: false, msg: 'Enter a recipient account.' });
       if (recipientValid === false) return setResult({ ok: false, msg: 'Recipient account not found.' });
+      // Exchanges never credit Hive-Engine tokens. No override.
+      if (exchangeCheck) return setResult({ ok: false, msg: exchangeCheck.message });
 
       // Scam Shield: HE tokens are just as drainable as HIVE.
       const currentRisk = assessRecipient(to, trustedAccounts);
@@ -185,7 +201,7 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
       setResult({ ok: true, msg: successMsg });
       if (tab === 'send') {
         const sentTo = recipient.replace('@', '').trim().toLowerCase();
-        setHeRows(prev => [{ from: username.toLowerCase(), to: sentTo, symbol: selected.symbol, timestamp: Date.now() }, ...prev]);
+        setHeRows(prev => [{ from: username.toLowerCase(), to: sentTo, symbol: selected.symbol, timestamp: Date.now(), memo }, ...prev]);
       }
       reset();
       onSuccess?.();
@@ -212,7 +228,7 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
 
   const submitLabel = tab === 'send' ? 'Send Token' : tab === 'stake' ? 'Stake Token' : 'Unstake Token';
   const submitDisabled = busy || !selected || isNaN(parsed) || parsed <= 0 ||
-    (tab === 'send' && (!recipient.trim() || recipientValid === false));
+    (tab === 'send' && (!recipient.trim() || recipientValid === false || !!exchangeCheck));
 
   // Only show actions the selected token actually supports.
   const visibleTabs = TABS.filter(t =>
@@ -271,6 +287,9 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
               settings={settings}
               accent="purple"
             />
+            {exchangeCheck && (
+              <div className="mt-2"><ExchangeNotice check={exchangeCheck} /></div>
+            )}
             {risk && (
               <div className="mt-2">
                 <ScamWarning risk={risk} acknowledged={riskAcknowledged} onAcknowledge={setRiskAcknowledged} />
@@ -292,11 +311,7 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
 
         {/* Memo (send only) */}
         {tab === 'send' && (
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">Memo <span className="font-normal text-slate-400">(optional)</span></label>
-            <input type="text" value={memo} onChange={e => setMemo(e.target.value)} placeholder="Add a note..."
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 transition-all" />
-          </div>
+          <MemoField value={memo} onChange={setMemo} lastMemo={lastMemo} check={null} exchange={null} accent="purple" />
         )}
 
         {tab === 'unstake' && (

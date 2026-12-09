@@ -408,7 +408,10 @@ export const getHiveEnginePortfolioValue = async (
 };
 // ── Recipient history ──────────────────────────────────────────────────────────
 
-export interface HeTransferRow { from: string; to: string; symbol: string; timestamp?: number }
+export interface HeTransferRow { from: string; to: string; symbol: string; timestamp?: number; memo?: string }
+
+/** Accounts that destroy whatever they receive. Never suggested: one mis-click burns the tokens. */
+export const BURN_ACCOUNTS = new Set(['null']);
 
 /**
  * Accounts `username` has sent tokens to, most recent first and without repeats. Anyone
@@ -416,9 +419,6 @@ export interface HeTransferRow { from: string; to: string; symbol: string; times
  * sending this token to again. Rows arrive newest first and the sort is stable, so
  * same-second transfers keep that order. Pure, so it is tested on its own.
  */
-/** Accounts that destroy whatever they receive. Never suggested: one mis-click burns the tokens. */
-export const BURN_ACCOUNTS = new Set(['null']);
-
 export const pastTokenRecipients = (rows: HeTransferRow[], username: string, symbol?: string): string[] => {
   const me = username.toLowerCase();
   const sent = rows

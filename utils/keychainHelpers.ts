@@ -1,4 +1,5 @@
 import { assessOperations, assessRecipient } from './scamShield';
+import { checkExchangeTransfer, exchangeBlockForOps } from './exchanges';
 
 declare const chrome: any;
 
@@ -164,6 +165,10 @@ export async function broadcastKeychainOp(
   keyType: 'Posting' | 'Active' = 'Active',
   opts: SignOptions = {}
 ): Promise<KeychainResult> {
+  // Exchange sends that cannot be credited. Not overridable, unlike the scam block below:
+  // there is no "I know this account" case for a deposit the exchange will not credit.
+  const exchangeBlock = exchangeBlockForOps(operations);
+  if (exchangeBlock) return { success: false, error: exchangeBlock.message };
   if (!opts.acknowledgedRisk) {
     const blocked = blockedRecipient(assessOperations(username, operations));
     if (blocked) return refuse(blocked.recipient, blocked.reason);
@@ -190,6 +195,8 @@ export async function requestKeychainTransfer(
   currency: 'HIVE' | 'HBD',
   opts: SignOptions = {}
 ): Promise<KeychainResult> {
+  const exchangeCheck = checkExchangeTransfer(to, memo, currency);
+  if (exchangeCheck?.level === 'block') return { success: false, error: exchangeCheck.message };
   if (!opts.acknowledgedRisk) {
     const risk = assessRecipient(to);
     if (risk.level === 'blocked') return refuse(risk.recipient, risk.reason);

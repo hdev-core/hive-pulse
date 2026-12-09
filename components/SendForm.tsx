@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Send, QrCode, History, ArrowRight, ArrowLeft, Loader, RefreshCw } from 'lucide-react';
 import { AppSettings, TransferRecord } from '../types';
-import { validateHiveAccount, fetchTransferHistory, transferRecipients } from '../utils/hiveHelpers';
+import { validateHiveAccount, fetchTransferHistory, fetchSentTransfers, transferRecipients } from '../utils/hiveHelpers';
 import { requestKeychainTransfer } from '../utils/keychainHelpers';
 import { assessRecipient, RiskAssessment, riskToastMessage } from '../utils/scamShield';
 import { ScamWarning } from './ScamWarning';
 import { RecipientField } from './RecipientField';
+import { MemoField } from './MemoField';
+import { checkExchangeTransfer, exchangeFor, isDepositAccount, lastMemoTo, memoIsPerOrder } from '../utils/exchanges';
 
 type Tab = 'send' | 'receive' | 'history';
 
@@ -41,10 +43,26 @@ export const SendForm: React.FC<SendFormProps> = ({ username, balances, settings
   const [risk, setRisk] = useState<RiskAssessment | null>(null);
   const [riskAcknowledged, setRiskAcknowledged] = useState(false);
 
+  // Transfers this account sent, from its last 1,000 transfers. The History tab's 20 are not
+  // enough: on an account that receives daily payouts they can all be incoming. Read on the
+  // first interaction with the form, not on mount: wallet panels are hidden rather than
+  // unmounted, so a mount-time read would cost a 1,000-op call on every wallet open. Until it
+  // loads, or if it fails, the History page stands in.
+  const [wantSent, setWantSent] = useState(false);
+  const [sent, setSent] = useState<TransferRecord[] | null>(null);
+  useEffect(() => { setWantSent(false); setSent(null); }, [username]);
+  useEffect(() => {
+    if (!wantSent) return;
+    let cancelled = false;
+    fetchSentTransfers(username, settings).then(r => { if (!cancelled && r) setSent(r); });
+    return () => { cancelled = true; };
+  }, [wantSent, username]);
+  const sentRecords = sent ?? history;
+
   // Everyone this account has actually paid, most recent first. Doubles as the autocomplete
   // source and as the "trusted" set for the impersonation check — a near-miss of someone
   // you have already paid is exactly the attack the shield exists to catch.
-  const pastRecipients = React.useMemo(() => transferRecipients(history, username), [username, history]);
+  const pastRecipients = React.useMemo(() => transferRecipients(sentRecords, username), [username, sentRecords]);
 
   const trustedAccounts = React.useMemo(
     () => [username.toLowerCase(), ...pastRecipients],
@@ -55,15 +73,21 @@ export const SendForm: React.FC<SendFormProps> = ({ username, balances, settings
   // a trusted set to compare against on the very first send.
   useEffect(() => { loadHistory(); }, [username]);
 
+  // A new recipient always needs a fresh acknowledgement. A late-arriving trusted set does
+  // not, unless it changes what the warning is about (handled where the risk is computed).
+  const riskKey = React.useRef('');
+  useEffect(() => { setRiskAcknowledged(false); riskKey.current = ''; }, [recipient]);
+
   // Validate recipient with debounce
   useEffect(() => {
     setRecipientValid(null);
-    setRisk(null);
-    setRiskAcknowledged(false);
-    if (!recipient.trim() || recipient.trim().length < 3) return;
+    if (!recipient.trim() || recipient.trim().length < 3) { setRisk(null); return; }
 
     // Risk is local and synchronous — surface it immediately, don't wait on the network.
-    setRisk(assessRecipient(recipient, trustedAccounts));
+    const next = assessRecipient(recipient, trustedAccounts);
+    const key = `${next.level}:${next.kind}:${next.similarTo ?? ''}`;
+    if (key !== riskKey.current) { riskKey.current = key; setRiskAcknowledged(false); }
+    setRisk(next);
 
     const t = setTimeout(async () => {
       setValidating(true);
@@ -118,6 +142,15 @@ export const SendForm: React.FC<SendFormProps> = ({ username, balances, settings
 
   const availableBalance = currency === 'HIVE' ? balances.hive : balances.hbd;
 
+  const cleanRecipient = recipient.replace('@', '').trim().toLowerCase();
+  // A withdrawal wallet takes no deposits at all, so it gets no "memo required" label.
+  const exchange = isDepositAccount(cleanRecipient) ? exchangeFor(cleanRecipient) : null;
+  const exchangeCheck = checkExchangeTransfer(cleanRecipient, memo, currency);
+  const lastMemo = React.useMemo(
+    () => memoIsPerOrder(cleanRecipient) ? null : lastMemoTo(sentRecords, username, cleanRecipient),
+    [sentRecords, username, cleanRecipient]
+  );
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     setSendResult(null);
@@ -126,6 +159,11 @@ export const SendForm: React.FC<SendFormProps> = ({ username, balances, settings
     if (!clean || !parsed || parsed <= 0) return;
     if (parsed > availableBalance) {
       setSendResult({ ok: false, msg: 'Amount exceeds available balance.' });
+      return;
+    }
+    // Exchange memo guard: no override. A memo-less deposit is credited to nobody.
+    if (exchangeCheck?.level === 'block') {
+      setSendResult({ ok: false, msg: exchangeCheck.message });
       return;
     }
     // Scam Shield: never sign a flagged transfer the user has not explicitly accepted.
@@ -138,12 +176,17 @@ export const SendForm: React.FC<SendFormProps> = ({ username, balances, settings
 
     setSending(true);
     const formattedAmount = parsed.toFixed(3);
+    // Exchanges match the memo exactly; a pasted trailing space would not match.
+    const sentMemo = exchange ? memo.trim() : memo;
     const result = await requestKeychainTransfer(
-      username, clean, formattedAmount, memo, currency,
+      username, clean, formattedAmount, sentMemo, currency,
       { acknowledgedRisk: riskAcknowledged }
     );
     setSendResult({ ok: result.success, msg: result.success ? `Sent ${formattedAmount} ${currency} to @${clean}` : (result.error || 'Transfer failed.') });
     if (result.success) {
+      // Suggest this recipient and memo next time without waiting for a history reload.
+      // Before the 1,000-op read lands, `sent` stays null so the History fallback still applies.
+      setSent(prev => prev && [{ trxId: '', timestamp: '', from: username, to: clean, amount: `${formattedAmount} ${currency}`, memo: sentMemo }, ...prev]);
       setRecipient('');
       setAmount('');
       setMemo('');
@@ -185,7 +228,8 @@ export const SendForm: React.FC<SendFormProps> = ({ username, balances, settings
 
       {/* Send tab */}
       {tab === 'send' && (
-        <form onSubmit={handleSend} className="p-4 space-y-3">
+        <form onSubmit={handleSend} className="p-4 space-y-3"
+          onFocusCapture={() => setWantSent(true)} onPointerDownCapture={() => setWantSent(true)}>
           <RecipientField
             value={recipient}
             onChange={setRecipient}
@@ -236,16 +280,13 @@ export const SendForm: React.FC<SendFormProps> = ({ username, balances, settings
           </div>
 
           {/* Memo */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">Memo <span className="font-normal text-slate-400">(optional)</span></label>
-            <input
-              type="text"
-              value={memo}
-              onChange={e => setMemo(e.target.value)}
-              placeholder="Add a note..."
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
-            />
-          </div>
+          <MemoField
+            value={memo}
+            onChange={setMemo}
+            lastMemo={lastMemo}
+            check={exchangeCheck}
+            exchange={exchange}
+          />
 
           {sendResult && (
             <div className={`text-xs text-center font-medium py-2 px-3 rounded-lg ${sendResult.ok ? 'bg-green-50 text-green-700 border border-green-200' : 'bg-red-50 text-red-600 border border-red-200'}`}>
@@ -255,7 +296,7 @@ export const SendForm: React.FC<SendFormProps> = ({ username, balances, settings
 
           <button
             type="submit"
-            disabled={sending || !recipient.trim() || !amount || recipientValid === false}
+            disabled={sending || !recipient.trim() || !amount || recipientValid === false || exchangeCheck?.level === 'block'}
             className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-semibold py-2.5 rounded-lg transition-colors"
           >
             {sending ? <Loader size={15} className="animate-spin" /> : <Send size={15} />}

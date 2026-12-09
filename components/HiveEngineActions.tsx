@@ -5,7 +5,7 @@ import { validateHiveAccount, fetchTransferHistory, fetchSentTokenTransfers, tra
 import {
   fetchHiveEngineHoldings, HiveEngineHolding,
   heTransferOp, heStakeOp, heUnstakeOp,
-  pastTokenRecipients, HeTransferRow,
+  pastTokenRecipients, HeTransferRow, BURN_ACCOUNTS,
 } from '../utils/hiveEngineHelpers';
 import { broadcastKeychainOp } from '../utils/keychainHelpers';
 import { assessRecipient, RiskAssessment, riskToastMessage } from '../utils/scamShield';
@@ -62,28 +62,38 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
   const [riskAcknowledged, setRiskAcknowledged] = useState(false);
 
   // Who this account has sent to before: token transfers it signed on Hive, then HIVE/HBD
-  // transfers. Feeds the recipient dropdown and, as in SendForm,
-  // the trusted set for the impersonation check.
+  // transfers. Loaded on the first interaction with this card, not on mount: wallet panels
+  // are hidden rather than unmounted, so a mount-time fetch would cost a 1,000-op history
+  // call on every wallet open, Tokens tab or not.
+  const [wantHistory, setWantHistory] = useState(false);
   const [heRows, setHeRows] = useState<HeTransferRow[]>([]);
   const [hiveRecipients, setHiveRecipients] = useState<string[]>([]);
+  useEffect(() => { setWantHistory(false); setHeRows([]); setHiveRecipients([]); }, [username]);
+  const hasHoldings = holdings.length > 0;
   useEffect(() => {
+    if (!wantHistory || !hasHoldings) return;
     let cancelled = false;
-    setHeRows([]); setHiveRecipients([]);
     fetchSentTokenTransfers(username, settings).then(rows => { if (!cancelled) setHeRows(rows); });
     fetchTransferHistory(username, settings)
       .then(({ records }) => { if (!cancelled) setHiveRecipients(transferRecipients(records, username)); })
       .catch(() => { /* autocomplete only */ });
     return () => { cancelled = true; };
-  }, [username]);
+  }, [wantHistory, hasHoldings, username]);
 
+  // Dropdown order: recipients of the selected token first.
   const pastRecipients = React.useMemo(() => {
     const tokens = pastTokenRecipients(heRows, username, symbol);
-    return [...tokens, ...hiveRecipients.filter(a => !tokens.includes(a))];
+    return [...tokens, ...hiveRecipients.filter(a => !tokens.includes(a) && !BURN_ACCOUNTS.has(a))];
   }, [heRows, hiveRecipients, username, symbol]);
 
+  // The impersonation check trusts exactly what SendForm trusts: you and the accounts you
+  // have paid in HIVE/HBD. Token recipients stay out: a trusted exact match skips the
+  // watchlist warning, and token history includes failed transfers and payout batches
+  // that can add hundreds of names from one op. Independent of the token, so switching
+  // tokens does not clear an acknowledged warning.
   const trustedAccounts = React.useMemo(
-    () => [username.toLowerCase(), ...pastRecipients],
-    [username, pastRecipients]
+    () => [username.toLowerCase(), ...hiveRecipients],
+    [username, hiveRecipients]
   );
 
   // Debounced recipient validation (send tab only)
@@ -173,6 +183,10 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
     setBusy(false);
     if (r.success) {
       setResult({ ok: true, msg: successMsg });
+      if (tab === 'send') {
+        const sentTo = recipient.replace('@', '').trim().toLowerCase();
+        setHeRows(prev => [{ from: username.toLowerCase(), to: sentTo, symbol: selected.symbol, timestamp: Date.now() }, ...prev]);
+      }
       reset();
       onSuccess?.();
       // Refresh holdings so the available maxes reflect the new state (node lags a moment).
@@ -208,7 +222,8 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
   );
 
   return (
-    <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+    <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden"
+      onFocusCapture={() => setWantHistory(true)} onPointerDownCapture={() => setWantHistory(true)}>
       {/* Header */}
       <div className="flex items-center gap-2 px-4 py-2.5 border-b border-slate-200 bg-purple-50/50">
         <Gamepad2 size={14} className="text-purple-600" />

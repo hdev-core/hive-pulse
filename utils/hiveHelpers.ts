@@ -1360,7 +1360,8 @@ export const fetchHpVestConversion = async (
 export const parseSentTokenTransfers = (ops: any[], username: string): HeTransferRow[] => {
   const me = username.toLowerCase();
   const rows: HeTransferRow[] = [];
-  for (const item of ops || []) {
+  // History pages arrive oldest first; read newest first so same-second sends keep order.
+  for (const item of [...(ops || [])].reverse()) {
     const entry = Array.isArray(item) ? item[1] : item;
     if (!entry?.op) continue;
     const [type, value] = Array.isArray(entry.op)
@@ -1370,12 +1371,14 @@ export const parseSentTokenTransfers = (ops: any[], username: string): HeTransfe
     if (!(value.required_auths || []).some((a: string) => a.toLowerCase() === me)) continue;
     let json: any;
     try { json = JSON.parse(value.json); } catch { continue; }
-    const ts = Date.parse(String(entry.timestamp || '') + 'Z') || 0;
+    const raw = String(entry.timestamp || '');
+    const ts = Date.parse(/[zZ]$|[+-]\d\d:?\d\d$/.test(raw) ? raw : raw + 'Z') || 0;
     for (const action of Array.isArray(json) ? json : [json]) {
       const payload = action?.contractPayload;
       if (action?.contractName !== 'tokens' || action?.contractAction !== 'transfer') continue;
-      if (typeof payload?.to !== 'string' || !payload.to) continue;
-      rows.push({ from: me, to: payload.to, symbol: String(payload.symbol || ''), timestamp: ts });
+      const to = typeof payload?.to === 'string' ? payload.to.replace('@', '').trim().toLowerCase() : '';
+      if (!to) continue;
+      rows.push({ from: me, to, symbol: String(payload.symbol || '').toUpperCase(), timestamp: ts });
     }
   }
   return rows;

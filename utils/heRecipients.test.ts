@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { pastTokenRecipients, HeTransferRow } from './hiveEngineHelpers';
+import { parseSentTokenTransfers, transferRecipients } from './hiveHelpers';
 
 const row = (from: string, to: string, symbol: string, timestamp: number): HeTransferRow => ({ from, to, symbol, timestamp });
 
@@ -34,7 +35,6 @@ describe('pastTokenRecipients — Hive-Engine "Sent to before" list', () => {
   });
 });
 
-import { parseSentTokenTransfers } from './hiveHelpers';
 
 const cj = (auths: string[], json: unknown, ts = '2026-12-01T10:00:00', id = 'ssc-mainnet-hive') =>
   [1, { timestamp: ts, op: ['custom_json', { id, required_auths: auths, required_posting_auths: [], json: JSON.stringify(json) }] }];
@@ -68,5 +68,47 @@ describe('parseSentTokenTransfers — token sends read from Hive account history
     const broken = [3, { timestamp: '2026-12-02T00:00:00', op: ['custom_json',
       { id: 'ssc-mainnet-hive', required_auths: ['alice'], json: '{not json' }] }];
     expect(parseSentTokenTransfers([objectShape, broken], 'alice').map(r => r.to)).toEqual(['erin']);
+  });
+});
+
+describe('review fixes (PR #26)', () => {
+  it('never suggests the burn account @null', () => {
+    expect(pastTokenRecipients([row('alice', 'null', 'AFIT', 9), row('alice', 'bob', 'AFIT', 1)], 'alice', 'AFIT')).toEqual(['bob']);
+  });
+
+  it('matches the selected token case-insensitively', () => {
+    const rows = parseSentTokenTransfers([cj(['alice'], transfer('bob', 'afit'))], 'alice');
+    expect(rows[0].symbol).toBe('AFIT');
+    expect(pastTokenRecipients([row('alice', 'carol', 'LEO', 5), ...rows.map(r => ({ ...r, timestamp: 1 }))], 'alice', 'AFIT'))
+      .toEqual(['bob', 'carol']);
+  });
+
+  it('parses timestamps with or without a trailing Z', () => {
+    const [a] = parseSentTokenTransfers([cj(['alice'], transfer('bob'), '2026-12-01T10:00:00Z')], 'alice');
+    const [b] = parseSentTokenTransfers([cj(['alice'], transfer('bob'), '2026-12-01T10:00:00')], 'alice');
+    expect(a.timestamp).toBe(Date.parse('2026-12-01T10:00:00Z'));
+    expect(b.timestamp).toBe(a.timestamp);
+  });
+
+  it('keeps same-second sends newest first (history arrives oldest first)', () => {
+    const ops = [cj(['alice'], transfer('first')), cj(['alice'], transfer('second'))];
+    expect(pastTokenRecipients(parseSentTokenTransfers(ops, 'alice'), 'alice')).toEqual(['second', 'first']);
+  });
+
+  it('normalises the recipient name', () => {
+    expect(parseSentTokenTransfers([cj(['alice'], transfer(' @Bob '))], 'alice').map(r => r.to)).toEqual(['bob']);
+  });
+
+  it('ignores a transfer the user signed only with the posting key', () => {
+    const postingOnly = [1, { timestamp: '2026-12-01T10:00:00', op: ['custom_json', { id: 'ssc-mainnet-hive',
+      required_auths: [], required_posting_auths: ['alice'], json: JSON.stringify(transfer('bob')) }] }];
+    expect(parseSentTokenTransfers([postingOnly], 'alice')).toEqual([]);
+  });
+});
+
+describe('transferRecipients — HIVE/HBD "Sent to before"', () => {
+  it('dedupes, skips self, strips @ and keeps input order', () => {
+    const recs: any[] = [{ to: '@Bob' }, { to: 'alice' }, { to: 'carol' }, { to: 'bob' }];
+    expect(transferRecipients(recs, 'alice')).toEqual(['bob', 'carol']);
   });
 });

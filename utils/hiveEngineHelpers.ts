@@ -413,14 +413,19 @@ export interface HeTransferRow { from: string; to: string; symbol: string; times
 /**
  * Accounts `username` has sent tokens to, most recent first and without repeats. Anyone
  * who has received `symbol` comes first, because that is who the user is most likely
- * sending this token to again. Pure, so it is tested on its own.
+ * sending this token to again. Rows arrive newest first and the sort is stable, so
+ * same-second transfers keep that order. Pure, so it is tested on its own.
  */
+/** Accounts that destroy whatever they receive. Never suggested: one mis-click burns the tokens. */
+export const BURN_ACCOUNTS = new Set(['null']);
+
 export const pastTokenRecipients = (rows: HeTransferRow[], username: string, symbol?: string): string[] => {
   const me = username.toLowerCase();
   const sent = rows
-    .filter(r => (r.from || '').toLowerCase() === me && r.to && r.to.toLowerCase() !== me)
+    .filter(r => (r.from || '').toLowerCase() === me && r.to && r.to.toLowerCase() !== me
+      && !BURN_ACCOUNTS.has(r.to.toLowerCase()))
     .sort((a, b) => (b.timestamp ?? 0) - (a.timestamp ?? 0));
-  const sameToken = symbol ? sent.filter(r => r.symbol === symbol) : [];
+  const sameToken = symbol ? sent.filter(r => r.symbol.toUpperCase() === symbol.toUpperCase()) : [];
   const out: string[] = [];
   for (const r of [...sameToken, ...sent]) {
     const to = r.to.toLowerCase();

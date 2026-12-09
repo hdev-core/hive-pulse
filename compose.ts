@@ -1,6 +1,8 @@
 import { BAR_MAX, BAR_TICKS, barFillPct, barTickPos } from './utils/wordBar';
 import { scanChipTags, chipLabel, CHIP_CLOSE_SEL } from './utils/tagScan';
-import { shouldAutoDetect, persistKeyword, loadKeyword } from './utils/focusKeyword';
+import {
+  persistKeyword, loadKeyword, draftPermlink, settleRestore, resolveKeyword, type KwState,
+} from './utils/focusKeyword';
 // The stopword set is the JUDGE's, imported rather than copied. It decides whether a focus
 // keyword scores 35 or 0, so a panel copy that drifted from the judge's would promise
 // points the contest refuses — the bug in issue #19. Only this constant is used; the rest
@@ -1568,8 +1570,10 @@ if (composePattern) {
   console.log('[HivePulse] Post Analyzer loaded on', location.hostname + location.pathname);
 
   let active = false;
-  let focusKeyword = '';
-  let kwSource: 'user' | 'auto' | 'none' = 'none';
+  // `restored` stays false until the remembered keyword has been read, and resolveKeyword
+  // auto-detects nothing before then (utils/focusKeyword.ts).
+  let kwState: KwState = { kw: '', source: 'none', restored: false, pending: null };
+  let savedPermlink = '';
   let debounce:  ReturnType<typeof setTimeout> | null = null;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -1578,23 +1582,19 @@ if (composePattern) {
   // A typed keyword used to live only in this closure, so every reload threw it away and
   // replaced it with an auto-detected one, silently. @itx.wardah reported exactly that:
   // the keyword "changes automatically with page reload", and the score moves with it.
-  // Keyed on the draft's own URL (see utils/focusKeyword.ts), so two drafts open in two
-  // tabs cannot overwrite each other, and returning to a post restores what you chose for
-  // THAT post. Storage failures are swallowed there.
+  // The record is tied to the POST (its permlink), not only the URL path: every new-post
+  // editor sits at one fixed path, so a path-only key brought last week's keyword back on
+  // this week's post as if the author had typed it. See utils/focusKeyword.ts.
   const kwStorage = () => chrome?.storage?.local;
 
-  const saveKeyword = (kw: string) => {
-    focusKeyword = kw;
-    kwSource = kw.trim() ? 'user' : 'none';
-    persistKeyword(kwStorage(), location.pathname, kw);
+  const saveKeyword = (typed: string) => {
+    kwState = { ...kwState, kw: typed, source: typed.trim() ? 'user' : 'none', pending: null };
+    savedPermlink = draftPermlink(location.pathname, lastInputs?.title ?? '');
+    persistKeyword(kwStorage(), location.pathname, typed, savedPermlink);
   };
 
-  // Restore before the first analysis, so a remembered keyword wins over auto-detection
-  // rather than racing it.
   const restoreKeyword = (): Promise<void> =>
-    loadKeyword(kwStorage(), location.pathname).then(saved => {
-      if (saved) { focusKeyword = saved; kwSource = 'user'; }
-    });
+    loadKeyword(kwStorage(), location.pathname).then(rec => { kwState = { ...kwState, pending: rec }; });
 
   let lastSig = '';
   const contentSig = () =>
@@ -1643,12 +1643,15 @@ if (composePattern) {
     // Measured on @itx.wardah's week 16 post: "sister" with the body loaded, "spent days"
     // with it empty, "faiza sister" with a truncated title — three answers for one draft,
     // decided by what the editor happened to have painted when the debounce fired.
-    if (kwSource !== 'user' && shouldAutoDetect(title, content)) {
-      const detected = autoDetectKeyword(title, content);
-      if (detected) { focusKeyword = detected; kwSource = 'auto'; }
+    const permlink = draftPermlink(location.pathname, title);
+    kwState = resolveKeyword(kwState, permlink, title, content, autoDetectKeyword);
+    // The record follows the title, so retitling a draft does not orphan its keyword.
+    if (kwState.source === 'user' && permlink && permlink !== savedPermlink) {
+      persistKeyword(kwStorage(), location.pathname, kwState.kw, permlink);
+      savedPermlink = permlink;
     }
-    renderPanel(analyze(content, title, tags, metaDesc, focusKeyword), focusKeyword, kwSource === 'auto',
-      (kw) => { saveKeyword(kw); schedule(); });
+    renderPanel(analyze(content, title, tags, metaDesc, kwState.kw), kwState.kw, kwState.source === 'auto',
+      (typed) => { saveKeyword(typed); schedule(); });
   };
 
   const safeRun = () => { try { runAnalysis(); } catch (e) { console.error('[HivePulse] Analysis error:', e); } };
@@ -1662,10 +1665,14 @@ if (composePattern) {
     bootstrapped = true;
     document.addEventListener('input',  schedule);
     document.addEventListener('change', schedule);
-    // Restore a remembered keyword BEFORE the first analysis is scheduled. Doing it after
-    // would let auto-detection claim kwSource first and overwrite the author's choice,
-    // which is the bug this is meant to fix rather than a new race to win.
-    restoreKeyword().finally(() => {
+    // injectPanel runs the first analysis synchronously, right after this, while the
+    // restore is still in flight. That analysis auto-detects nothing (kwState.restored is
+    // false), and the panel re-analyses the moment the restore lands. Waiting for the
+    // trending-tag network chain instead is what let "sister" sit where "the" belonged.
+    settleRestore(restoreKeyword(), 1500, () => {
+      kwState = { ...kwState, restored: true };
+      if (active) safeRun();
+    }).finally(() => {
       loadHiveApi().then(loadTrendingTags).then(() => { if (active) schedule(); }).catch(() => {});
     });
   };

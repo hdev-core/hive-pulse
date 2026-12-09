@@ -5,9 +5,12 @@
  * and cannot be imported under Node, so nothing in it could be tested. compose.ts imports
  * these, and `utils/focusKeyword.test.ts` reads compose.ts to prove it still does.
  *
- * Both rules come from issue #19 (@itx.wardah, week 16): the panel showed her one keyword
- * and score while she wrote and a different one after a reload.
+ * Every rule here comes from issue #19 (@itx.wardah, week 16): the panel showed her one
+ * keyword and score while she wrote and a different one after a reload.
  */
+import { toPermlink } from '../scripts/lib/seo-score.mjs';
+
+export type KwSource = 'user' | 'auto' | 'none';
 
 /**
  * Whether the editor holds enough of BOTH fields for auto-detection to be meaningful.
@@ -21,45 +24,110 @@
 export const shouldAutoDetect = (title: string, content: string): boolean =>
   title.length > 3 && content.length > 80;
 
+// Edit pages carry the post's permlink in the URL: PeakD /e/@author/permlink, Ecency
+// /@author/permlink/edit. That is stable while the title is being changed.
+const EDIT_PERMLINK = [/\/e\/@[\w.-]+\/([\w-]+)/, /\/@[\w.-]+\/([\w-]+)\/edit\b/];
+
 /**
- * Keyed on the draft's own URL path, so two drafts in two tabs cannot overwrite each
- * other, and returning to a post restores the keyword chosen for THAT post.
+ * Which post a draft is. The new-post editors all sit at ONE fixed path (peakd /publish,
+ * ecency /submit, hive.blog /submit.html, actifit /blog/new, banksia /compose), so the
+ * path alone cannot tell this week's post from last week's. An edit URL's permlink wins;
+ * otherwise the permlink the title will publish under. '' when there is no title yet.
  */
+export const draftPermlink = (pathname: string, title: string): string => {
+  for (const re of EDIT_PERMLINK) {
+    const m = pathname.match(re);
+    if (m) return m[1].toLowerCase();
+  }
+  return toPermlink(title);
+};
+
 export const kwStoreKey = (pathname: string): string => `hp-kw:${pathname}`;
+
+/** A remembered keyword, tied to the post it was chosen for. */
+export interface KwRecord { kw: string; permlink: string; }
 
 /** The slice of `chrome.storage.local` this needs. Optional because it can be absent. */
 export interface KeywordStorage {
   get(key: string, cb: (got: Record<string, unknown>) => void): void;
-  set(items: Record<string, string>): void;
+  set(items: Record<string, unknown>): void;
   remove(key: string): void;
 }
 
 /**
- * Remember the author's keyword, or forget it when they clear the field. Best effort:
- * storage can throw in a private window or with site data blocked, and a keyword that fails
- * to persist must not break the panel that is still showing it.
+ * Remember the author's keyword for this post, or forget it when they clear the field.
+ * Best effort: storage can throw in a private window or with site data blocked, and a
+ * keyword that fails to persist must not break the panel that is still showing it.
  */
 export const persistKeyword = (
-  storage: KeywordStorage | undefined, pathname: string, kw: string,
+  storage: KeywordStorage | undefined, pathname: string, kw: string, permlink: string,
 ): void => {
   try {
-    if (kw.trim()) storage?.set({ [kwStoreKey(pathname)]: kw });
+    if (kw.trim()) storage?.set({ [kwStoreKey(pathname)]: { kw, permlink } satisfies KwRecord });
     else storage?.remove(kwStoreKey(pathname));
   } catch { /* non-fatal */ }
 };
 
 /**
- * The keyword saved for this draft, or '' if there is none. Never rejects: a storage
- * failure means "nothing remembered", and the panel falls back to auto-detection.
+ * The record saved at this path, or null. Never rejects: a storage failure means "nothing
+ * remembered". A bare string (the format before this record existed) carries no permlink,
+ * so it cannot be matched to a post and is ignored rather than guessed at.
  */
 export const loadKeyword = (
   storage: KeywordStorage | undefined, pathname: string,
-): Promise<string> => new Promise(resolve => {
-  if (!storage) { resolve(''); return; }
+): Promise<KwRecord | null> => new Promise(resolve => {
+  if (!storage) { resolve(null); return; }
   try {
     storage.get(kwStoreKey(pathname), got => {
-      const saved = got?.[kwStoreKey(pathname)];
-      resolve(typeof saved === 'string' && saved.trim() ? saved : '');
+      const r = got?.[kwStoreKey(pathname)] as Partial<KwRecord> | undefined;
+      resolve(r && typeof r.kw === 'string' && r.kw.trim() && typeof r.permlink === 'string' && r.permlink
+        ? { kw: r.kw, permlink: r.permlink } : null);
     });
-  } catch { resolve(''); }
+  } catch { resolve(null); }
 });
+
+/**
+ * Settle the restore, then run `onSettled` at once. The panel's first analysis runs
+ * synchronously while the restore is still in flight, so the panel MUST re-analyse as soon
+ * as it lands — not after the trending-tag network chain, which has no timeout. A storage
+ * callback that never fires (an extension reloaded under an open tab) must not hold
+ * auto-detection off for ever, hence the timeout.
+ */
+export const settleRestore = (
+  restore: Promise<unknown>, timeoutMs: number, onSettled: () => void,
+): Promise<void> =>
+  Promise.race([restore.catch(() => {}), new Promise(r => setTimeout(r, timeoutMs))])
+    .then(() => onSettled());
+
+export interface KwState {
+  kw: string;
+  source: KwSource;
+  /** False until the restore has settled; no auto-detection before that. */
+  restored: boolean;
+  /** A remembered keyword waiting for its post's title to load. */
+  pending: KwRecord | null;
+}
+
+/**
+ * The keyword to score with on this analysis.
+ *
+ * - An author's own keyword always stands.
+ * - Before the restore settles, nothing is auto-detected: detecting first and restoring
+ *   second is the race that showed @itx.wardah "sister" where she had typed "the".
+ * - A remembered keyword is adopted only once the draft is the same post it was chosen for.
+ *   It waits while the title is still empty, and never attaches to a different post.
+ * - Otherwise auto-detect, once both fields have loaded.
+ */
+export const resolveKeyword = (
+  s: KwState, permlink: string, title: string, content: string,
+  detect: (title: string, content: string) => string,
+): KwState => {
+  if (s.source === 'user' || !s.restored) return s;
+  if (s.pending && permlink && s.pending.permlink === permlink)
+    return { ...s, kw: s.pending.kw, source: 'user', pending: null };
+  if (shouldAutoDetect(title, content)) {
+    const d = detect(title, content);
+    if (d) return { ...s, kw: d, source: 'auto' };
+  }
+  return s;
+};

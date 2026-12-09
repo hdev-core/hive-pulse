@@ -7,7 +7,7 @@ import { assessRecipient, RiskAssessment, riskToastMessage } from '../utils/scam
 import { ScamWarning } from './ScamWarning';
 import { RecipientField } from './RecipientField';
 import { MemoField } from './MemoField';
-import { checkExchangeTransfer, exchangeFor, lastMemoTo, memoIsPerOrder } from '../utils/exchanges';
+import { checkExchangeTransfer, exchangeFor, isDepositAccount, lastMemoTo, memoIsPerOrder } from '../utils/exchanges';
 
 type Tab = 'send' | 'receive' | 'history';
 
@@ -85,7 +85,7 @@ export const SendForm: React.FC<SendFormProps> = ({ username, balances, settings
 
     // Risk is local and synchronous — surface it immediately, don't wait on the network.
     const next = assessRecipient(recipient, trustedAccounts);
-    const key = `${next.level}:${next.kind}`;
+    const key = `${next.level}:${next.kind}:${next.similarTo ?? ''}`;
     if (key !== riskKey.current) { riskKey.current = key; setRiskAcknowledged(false); }
     setRisk(next);
 
@@ -143,7 +143,8 @@ export const SendForm: React.FC<SendFormProps> = ({ username, balances, settings
   const availableBalance = currency === 'HIVE' ? balances.hive : balances.hbd;
 
   const cleanRecipient = recipient.replace('@', '').trim().toLowerCase();
-  const exchange = exchangeFor(cleanRecipient);
+  // A withdrawal wallet takes no deposits at all, so it gets no "memo required" label.
+  const exchange = isDepositAccount(cleanRecipient) ? exchangeFor(cleanRecipient) : null;
   const exchangeCheck = checkExchangeTransfer(cleanRecipient, memo, currency);
   const lastMemo = React.useMemo(
     () => memoIsPerOrder(cleanRecipient) ? null : lastMemoTo(sentRecords, username, cleanRecipient),

@@ -72,6 +72,9 @@ const clean = (name: string) => (name || '').replace('@', '').trim().toLowerCase
 /** The exchange behind `account`, or null when it is not a known exchange account. */
 export const exchangeFor = (account: string): string | null => EXCHANGE_ACCOUNTS[clean(account)]?.exchange ?? null;
 
+/** True for an exchange's deposit account (not one of its withdrawal wallets). */
+export const isDepositAccount = (account: string): boolean => EXCHANGE_ACCOUNTS[clean(account)]?.role === 'deposit';
+
 /** True when the last memo used with `account` must not be offered again. */
 export const memoIsPerOrder = (account: string): boolean => PER_ORDER_MEMO.has(exchangeFor(account) ?? '');
 
@@ -171,6 +174,13 @@ export const exchangeBlockForOps = (operations: any[]): ExchangeCheck | null => 
       const isHbd = /\bHBD\b/.test(typeof p.amount === 'string' ? p.amount : '') || p.amount?.nai === '@@000000013';
       const currency = isHbd ? 'HBD' : 'HIVE';
       check = checkExchangeTransfer(String(p.to ?? ''), String(p.memo ?? ''), currency);
+    } else if (name === 'transfer_to_savings' || name === 'transfer_to_vesting') {
+      // Savings and Hive Power land on the `to` account's own balance, never a customer's.
+      const exchange = exchangeFor(String(p.to ?? ''));
+      if (exchange) {
+        check = { level: 'block', exchange,
+          message: `@${clean(String(p.to))} belongs to ${exchange}. Savings deposits and power-ups to an exchange account are not credited to you.` };
+      }
     } else if (name === 'custom_json' && p.id === 'ssc-mainnet-hive') {
       let json: any;
       try { json = JSON.parse(p.json || '{}'); } catch { continue; }

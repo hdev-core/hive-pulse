@@ -108,7 +108,7 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
 
     // Local + synchronous: flag the risk immediately rather than after the network check.
     const next = assessRecipient(recipient, trustedAccounts);
-    const key = `${next.level}:${next.kind}`;
+    const key = `${next.level}:${next.kind}:${next.similarTo ?? ''}`;
     if (key !== riskKey.current) { riskKey.current = key; setRiskAcknowledged(false); }
     setRisk(next);
 

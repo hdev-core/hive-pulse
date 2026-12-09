@@ -160,6 +160,11 @@ describe('exchangeBlockForOps (the signing layer)', () => {
       ]) }];
     expect(exchangeBlockForOps([batched])).not.toBeNull();
   });
+  it('blocks savings deposits and power-ups to an exchange, not to yourself', () => {
+    expect(exchangeBlockForOps([['transfer_to_savings', { from: 'me', to: 'deepcrypto8', amount: '1.000 HIVE', memo: '1' }]])).not.toBeNull();
+    expect(exchangeBlockForOps([['transfer_to_vesting', { from: 'me', to: 'huobi-pro', amount: '1.000 HIVE' }]])).not.toBeNull();
+    expect(exchangeBlockForOps([['transfer_to_vesting', { from: 'me', to: 'me', amount: '1.000 HIVE' }]])).toBeNull();
+  });
   it('passes ordinary operations', () => {
     expect(exchangeBlockForOps([transfer('friend', '1.000 HIVE'), heTransferOp('me', 'BEE', 'friend', '1')])).toBeNull();
     expect(exchangeBlockForOps([['custom_json', { id: 'other', json: 'not json' }]])).toBeNull();

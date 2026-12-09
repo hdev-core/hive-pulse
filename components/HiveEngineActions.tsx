@@ -149,13 +149,17 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
     if (key !== riskKey.current) { riskKey.current = key; setRiskAcknowledged(false); }
     setRisk(next);
 
+    // `cancelled` drops a check still in flight for a name the user has since changed:
+    // its `true` must not enable Send for the new, unchecked name.
+    let cancelled = false;
     const t = setTimeout(async () => {
       setValidating(true);
       const valid = await validateHiveAccount(recipient.replace('@', '').trim().toLowerCase(), settings);
+      if (cancelled) return;
       setRecipientValid(valid);
       setValidating(false);
     }, 600);
-    return () => clearTimeout(t);
+    return () => { cancelled = true; clearTimeout(t); setValidating(false); };
   }, [recipient, tab, needsRecipient, trustedAccounts]);
 
   const selected = holdings.find(h => h.symbol === symbol);
@@ -174,6 +178,14 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
   const delegatable = Math.max(0, (selected?.stake ?? 0) - unstaking);
   const undelegation = symbolDelegations.find(d => d.to === undelegFrom);
   const undelegating = tab === 'delegate' && delegMode === 'undelegate';
+  // Stake that is all being unstaked cannot be delegated; once the pending unstakes are known,
+  // open on Undelegate rather than on a disabled Delegate with Max 0.
+  const hasDelegationsOut = (selected?.delegationsOut ?? 0) > 0;
+  useEffect(() => {
+    if (tab === 'delegate' && delegMode === 'delegate' && delegations !== null && !(delegatable > 0) && hasDelegationsOut) {
+      setDelegMode('undelegate');
+    }
+  }, [tab, delegMode, delegations, delegatable, hasDelegationsOut]);
   // Amounts on these tabs come out of stake rather than the liquid balance.
   const fromStake = tab === 'unstake' || (tab === 'delegate' && delegMode === 'delegate');
   const parsed = parseFloat(amount);

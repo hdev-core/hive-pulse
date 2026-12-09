@@ -453,7 +453,7 @@ export const getHiveEnginePortfolioValue = async (
 };
 // ── Recipient history ──────────────────────────────────────────────────────────
 
-export interface HeTransferRow { from: string; to: string; symbol: string; timestamp?: number; memo?: string }
+export interface HeTransferRow { from: string; to: string; symbol: string; timestamp?: number; memo?: string; quantity?: string }
 
 /** Accounts that destroy whatever they receive. Never suggested: one mis-click burns the tokens. */
 export const BURN_ACCOUNTS = new Set(['null']);

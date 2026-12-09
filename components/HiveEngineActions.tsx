@@ -12,6 +12,7 @@ import { broadcastKeychainOp } from '../utils/keychainHelpers';
 import { assessRecipient, RiskAssessment, riskToastMessage } from '../utils/scamShield';
 import { ScamWarning } from './ScamWarning';
 import { RecipientField } from './RecipientField';
+import { RecentTokenSends } from './RecentTokenSends';
 import { MemoField, ExchangeNotice } from './MemoField';
 import { checkExchangeTokenTransfer, lastMemoTo } from '../utils/exchanges';
 
@@ -82,13 +83,14 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
   // call on every wallet open, Tokens tab or not.
   const [wantHistory, setWantHistory] = useState(false);
   const [heRows, setHeRows] = useState<HeTransferRow[]>([]);
+  const [heRowsLoaded, setHeRowsLoaded] = useState(false);
   const [hiveRecipients, setHiveRecipients] = useState<string[]>([]);
-  useEffect(() => { setWantHistory(false); setHeRows([]); setHiveRecipients([]); }, [username]);
+  useEffect(() => { setWantHistory(false); setHeRows([]); setHeRowsLoaded(false); setHiveRecipients([]); }, [username]);
   const hasHoldings = holdings.length > 0;
   useEffect(() => {
     if (!wantHistory || !hasHoldings) return;
     let cancelled = false;
-    fetchSentTokenTransfers(username, settings).then(rows => { if (!cancelled) setHeRows(rows); });
+    fetchSentTokenTransfers(username, settings).then(rows => { if (!cancelled) { setHeRows(rows); setHeRowsLoaded(true); } });
     fetchSentTransfers(username, settings)
       .then(records => { if (!cancelled && records) setHiveRecipients(transferRecipients(records, username)); });
     return () => { cancelled = true; };
@@ -294,7 +296,7 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
       setResult({ ok: true, msg: successMsg });
       if (tab === 'send') {
         const sentTo = recipient.replace('@', '').trim().toLowerCase();
-        setHeRows(prev => [{ from: username.toLowerCase(), to: sentTo, symbol: selected.symbol, timestamp: Date.now(), memo }, ...prev]);
+        setHeRows(prev => [{ from: username.toLowerCase(), to: sentTo, symbol: selected.symbol, timestamp: Date.now(), memo, quantity }, ...prev]);
       }
       reset();
       onSuccess?.();
@@ -474,6 +476,10 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
           {busy ? 'Broadcasting…' : submitLabel}
         </button>
       </div>
+
+      {tab === 'send' && wantHistory && (
+        <RecentTokenSends rows={heRows} loaded={heRowsLoaded} symbol={symbol} username={username} />
+      )}
     </div>
   );
 };

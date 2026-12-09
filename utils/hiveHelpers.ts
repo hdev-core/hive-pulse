@@ -1417,7 +1417,8 @@ export const parseSentTokenTransfers = (ops: any[], username: string): HeTransfe
       const to = typeof payload?.to === 'string' ? payload.to.replace('@', '').trim().toLowerCase() : '';
       if (!to) continue;
       const memo = typeof payload?.memo === 'string' ? payload.memo : '';
-      rows.push({ from: me, to, symbol: String(payload.symbol || '').toUpperCase(), timestamp: ts, memo });
+      const quantity = payload?.quantity == null ? '' : String(payload.quantity);
+      rows.push({ from: me, to, symbol: String(payload.symbol || '').toUpperCase(), timestamp: ts, memo, quantity });
     }
   }
   return rows;

@@ -44,7 +44,7 @@ const transfer = (to: string, symbol = 'AFIT') =>
 describe('parseSentTokenTransfers — token sends read from Hive account history', () => {
   it('reads a transfer the user signed', () => {
     const rows = parseSentTokenTransfers([cj(['alice'], transfer('bob'))], 'alice');
-    expect(rows).toEqual([{ from: 'alice', to: 'bob', symbol: 'AFIT', timestamp: Date.parse('2026-12-01T10:00:00Z'), memo: '' }]);
+    expect(rows).toEqual([{ from: 'alice', to: 'bob', symbol: 'AFIT', timestamp: Date.parse('2026-12-01T10:00:00Z'), memo: '', quantity: '1' }]);
   });
 
   it('reads every transfer in a batched action array', () => {

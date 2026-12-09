@@ -1,5 +1,11 @@
 import { BAR_MAX, BAR_TICKS, barFillPct, barTickPos } from './utils/wordBar';
 import { scanChipTags, chipLabel, CHIP_CLOSE_SEL } from './utils/tagScan';
+import { shouldAutoDetect, persistKeyword, loadKeyword } from './utils/focusKeyword';
+// The stopword set is the JUDGE's, imported rather than copied. It decides whether a focus
+// keyword scores 35 or 0, so a panel copy that drifted from the judge's would promise
+// points the contest refuses — the bug in issue #19. Only this constant is used; the rest
+// of the engine is tree-shaken out of the content-script bundle.
+import { KW_STOP } from './scripts/lib/seo-score.mjs';
 export {};
 declare const chrome: any;
 
@@ -147,23 +153,6 @@ const toPermlink = (title: string): string =>
     .replace(/^-|-$/g, '');
 
 // ── Keyword auto-detection ───────────────────────────────────────────────────
-const KW_STOP = new Set([
-  'a','an','the','and','or','but','in','on','at','to','for','of','with','by','from',
-  'into','through','during','before','after','above','below','between','up','out',
-  'off','over','under','as','if','about','like','since','until','while','although',
-  'is','are','was','were','be','been','being','have','has','had','do','does','did',
-  'will','would','could','should','may','might','shall','can','need','not','no','nor',
-  'get','make','take','use','go','come','say','tell','see','know','think','look',
-  'want','give','find','keep','let','put','feel','become','show','start','also',
-  'i','me','my','we','us','our','you','your','he','his','she','her','it','its',
-  'they','them','their','this','that','these','those','what','which','who','whom',
-  'very','really','much','just','now','then','here','there','when','where','why','how',
-  'all','any','each','every','both','than','more','most','less','only','own','same',
-  'other','such','some','few','so','yet','still','even','than','then','just',
-  'post','blog','article','update','share','today','day','time','way','thing','things',
-  'new','old','first','last','good','great','best','well','again','once','never',
-]);
-
 const autoDetectKeyword = (title: string, content: string): string => {
   const tokenize = (s: string) =>
     s.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(w => w.length > 0);
@@ -1589,32 +1578,23 @@ if (composePattern) {
   // A typed keyword used to live only in this closure, so every reload threw it away and
   // replaced it with an auto-detected one, silently. @itx.wardah reported exactly that:
   // the keyword "changes automatically with page reload", and the score moves with it.
-  // Keyed on the draft's own URL so two drafts open in two tabs cannot overwrite each
-  // other, and so returning to a post restores what you chose for THAT post.
-  const kwStoreKey = () => `hp-kw:${location.pathname}`;
+  // Keyed on the draft's own URL (see utils/focusKeyword.ts), so two drafts open in two
+  // tabs cannot overwrite each other, and returning to a post restores what you chose for
+  // THAT post. Storage failures are swallowed there.
+  const kwStorage = () => chrome?.storage?.local;
 
   const saveKeyword = (kw: string) => {
     focusKeyword = kw;
     kwSource = kw.trim() ? 'user' : 'none';
-    // Best effort. Storage can throw in a private window or with site data blocked, and a
-    // keyword that fails to persist must not break the panel that is still showing it.
-    try {
-      if (kw.trim()) chrome?.storage?.local?.set({ [kwStoreKey()]: kw });
-      else chrome?.storage?.local?.remove(kwStoreKey());
-    } catch { /* non-fatal */ }
+    persistKeyword(kwStorage(), location.pathname, kw);
   };
 
   // Restore before the first analysis, so a remembered keyword wins over auto-detection
   // rather than racing it.
-  const restoreKeyword = (): Promise<void> => new Promise(resolve => {
-    try {
-      chrome?.storage?.local?.get(kwStoreKey(), (got: Record<string, string>) => {
-        const saved = got?.[kwStoreKey()];
-        if (typeof saved === 'string' && saved.trim()) { focusKeyword = saved; kwSource = 'user'; }
-        resolve();
-      });
-    } catch { resolve(); }
-  });
+  const restoreKeyword = (): Promise<void> =>
+    loadKeyword(kwStorage(), location.pathname).then(saved => {
+      if (saved) { focusKeyword = saved; kwSource = 'user'; }
+    });
 
   let lastSig = '';
   const contentSig = () =>
@@ -1663,7 +1643,7 @@ if (composePattern) {
     // Measured on @itx.wardah's week 16 post: "sister" with the body loaded, "spent days"
     // with it empty, "faiza sister" with a truncated title — three answers for one draft,
     // decided by what the editor happened to have painted when the debounce fired.
-    if (kwSource !== 'user' && title.length > 3 && content.length > 80) {
+    if (kwSource !== 'user' && shouldAutoDetect(title, content)) {
       const detected = autoDetectKeyword(title, content);
       if (detected) { focusKeyword = detected; kwSource = 'auto'; }
     }

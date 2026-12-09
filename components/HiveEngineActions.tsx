@@ -77,7 +77,7 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
     let cancelled = false;
     fetchSentTokenTransfers(username, settings).then(rows => { if (!cancelled) setHeRows(rows); });
     fetchSentTransfers(username, settings)
-      .then(records => { if (!cancelled) setHiveRecipients(transferRecipients(records, username)); });
+      .then(records => { if (!cancelled && records) setHiveRecipients(transferRecipients(records, username)); });
     return () => { cancelled = true; };
   }, [wantHistory, hasHoldings, username]);
 
@@ -98,14 +98,19 @@ export const HiveEngineActions: React.FC<HiveEngineActionsProps> = ({ username, 
   );
 
   // Debounced recipient validation (send tab only)
+  // A new recipient always needs a fresh acknowledgement; a late-arriving trusted set only
+  // does when it changes what the warning is about.
+  const riskKey = React.useRef('');
+  useEffect(() => { setRiskAcknowledged(false); riskKey.current = ''; }, [recipient, tab]);
   useEffect(() => {
     setRecipientValid(null);
-    setRisk(null);
-    setRiskAcknowledged(false);
-    if (tab !== 'send' || !recipient.trim() || recipient.trim().length < 3) return;
+    if (tab !== 'send' || !recipient.trim() || recipient.trim().length < 3) { setRisk(null); return; }
 
     // Local + synchronous: flag the risk immediately rather than after the network check.
-    setRisk(assessRecipient(recipient, trustedAccounts));
+    const next = assessRecipient(recipient, trustedAccounts);
+    const key = `${next.level}:${next.kind}`;
+    if (key !== riskKey.current) { riskKey.current = key; setRiskAcknowledged(false); }
+    setRisk(next);
 
     const t = setTimeout(async () => {
       setValidating(true);

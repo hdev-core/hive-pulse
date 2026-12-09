@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { exchangeFor, checkExchangeTransfer, checkExchangeTokenTransfer, lastMemoTo, EXCHANGE_ACCOUNTS } from './exchanges';
+import { exchangeFor, checkExchangeTransfer, checkExchangeTokenTransfer, lastMemoTo, EXCHANGE_ACCOUNTS, exchangeBlockForOps, memoIsPerOrder } from './exchanges';
+import { requestKeychainTransfer, broadcastKeychainOp } from './keychainHelpers';
+import { heTransferOp } from './hiveEngineHelpers';
 import { parseSentTokenTransfers, parseTransferOps } from './hiveHelpers';
 import { isKnownBadActor } from './scamShield';
 
@@ -42,8 +44,23 @@ describe('checkExchangeTransfer (HIVE/HBD)', () => {
   it('passes HIVE with a memo', () => {
     expect(checkExchangeTransfer('deepcrypto8', '104523887', 'HIVE')).toBeNull();
   });
-  it('warns, without blocking, on HBD to an exchange', () => {
-    expect(checkExchangeTransfer('deepcrypto8', '104523887', 'HBD')?.level).toBe('warn');
+  it('blocks HBD where the exchange is known not to credit it (Binance, Gate, HTX)', () => {
+    expect(checkExchangeTransfer('deepcrypto8', '104523887', 'HBD')?.level).toBe('block');
+    expect(checkExchangeTransfer('gateiodeposit', '1', 'HBD')?.level).toBe('block');
+    expect(checkExchangeTransfer('huobi-pro', '1', 'HBD')?.level).toBe('block');
+  });
+  it('lets HBD through to Upbit, which credits it', () => {
+    expect(checkExchangeTransfer('user.dunamu', '1', 'HBD')).toBeNull();
+  });
+  it('only cautions on HBD where support is unknown', () => {
+    expect(checkExchangeTransfer('mxchive', '1', 'HBD')?.level).toBe('warn');
+  });
+  it('blocks any send to a withdrawal wallet, memo or not', () => {
+    for (const w of ['binance-hot', 'binance-hot2', 'huobi-withdrawal', 'probitred']) {
+      const c = checkExchangeTransfer(w, '104523887', 'HIVE');
+      expect(c?.level).toBe('block');
+      expect(c?.message).toMatch(/withdrawal wallet/);
+    }
   });
   it('still blocks a memo-less HBD deposit: the block outranks the HBD caution', () => {
     expect(checkExchangeTransfer('deepcrypto8', '', 'HBD')?.level).toBe('block');
@@ -110,5 +127,49 @@ describe('parseTransferOps (shared by the History page and the sent-transfer rea
     const rows = parseTransferOps([t(1, 'deepcrypto8', '111'), [2, { op: ['vote', {}] }], t(3, 'deepcrypto8', '222')]);
     expect(rows.map(r => r.memo)).toEqual(['222', '111']);
     expect(lastMemoTo(rows, 'me', 'deepcrypto8')).toBe('222');
+  });
+});
+
+describe('memoIsPerOrder', () => {
+  it('is true only for swap services that issue a memo per order', () => {
+    expect(memoIsPerOrder('changelly')).toBe(true);
+    expect(memoIsPerOrder('deepcrypto8')).toBe(false);
+    expect(memoIsPerOrder('mcfarhat')).toBe(false);
+  });
+});
+
+describe('exchangeBlockForOps (the signing layer)', () => {
+  const transfer = (to: string, amount: any, memo = '') => ['transfer', { from: 'me', to, amount, memo }];
+  it('blocks a memo-less transfer to an exchange, legacy or nai amount', () => {
+    expect(exchangeBlockForOps([transfer('deepcrypto8', '1.000 HIVE')])?.level).toBe('block');
+    expect(exchangeBlockForOps([transfer('deepcrypto8', { amount: '1000', precision: 3, nai: '@@000000021' })])?.level).toBe('block');
+  });
+  it('blocks HBD to Binance even with a memo, in both amount formats', () => {
+    expect(exchangeBlockForOps([transfer('deepcrypto8', '1.000 HBD', '123')])).not.toBeNull();
+    expect(exchangeBlockForOps([transfer('deepcrypto8', { amount: '1000', precision: 3, nai: '@@000000013' }, '123')])).not.toBeNull();
+  });
+  it('ignores a caution (HBD to an exchange of unknown support): only blocks stop signing', () => {
+    expect(exchangeBlockForOps([transfer('mxchive', '1.000 HBD', '123')])).toBeNull();
+  });
+  it('blocks a token transfer to an exchange, single or batched', () => {
+    expect(exchangeBlockForOps([heTransferOp('me', 'BEE', 'deepcrypto8', '1')])).not.toBeNull();
+    const batched = ['custom_json', { id: 'ssc-mainnet-hive', required_auths: ['me'], required_posting_auths: [],
+      json: JSON.stringify([
+        { contractName: 'tokens', contractAction: 'transfer', contractPayload: { symbol: 'BEE', to: 'friend', quantity: '1' } },
+        { contractName: 'tokens', contractAction: 'transfer', contractPayload: { symbol: 'BEE', to: 'huobi-pro', quantity: '1' } },
+      ]) }];
+    expect(exchangeBlockForOps([batched])).not.toBeNull();
+  });
+  it('passes ordinary operations', () => {
+    expect(exchangeBlockForOps([transfer('friend', '1.000 HIVE'), heTransferOp('me', 'BEE', 'friend', '1')])).toBeNull();
+    expect(exchangeBlockForOps([['custom_json', { id: 'other', json: 'not json' }]])).toBeNull();
+  });
+  it('is enforced by both signing entry points, even with the scam acknowledgement set', async () => {
+    const r1 = await requestKeychainTransfer('me', 'deepcrypto8', '1.000', '', 'HIVE', { acknowledgedRisk: true });
+    expect(r1.success).toBe(false);
+    expect(r1.error).toMatch(/Binance/);
+    const r2 = await broadcastKeychainOp('me', [heTransferOp('me', 'BEE', 'deepcrypto8', '1')], 'Active', { acknowledgedRisk: true });
+    expect(r2.success).toBe(false);
+    expect(r2.error).toMatch(/Hive-Engine tokens/);
   });
 });

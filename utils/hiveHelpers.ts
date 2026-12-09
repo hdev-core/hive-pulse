@@ -871,24 +871,35 @@ export const fetchTransferHistory = async (
 
 /**
  * HIVE/HBD transfers `username` sent, newest first, from the last 1,000 transfers of either
- * direction. The paged history above holds only 20, and on an account that receives daily
- * payouts those 20 can all be incoming, leaving no recipients or memos to suggest.
+ * direction, or null when the read fails (callers then fall back to what they have). The
+ * paged history above holds only 20, and on an account that receives daily payouts those 20
+ * can all be incoming, leaving no recipients or memos to suggest. The call is large (~400 KB
+ * on a busy account), so one promise per account is shared by both send forms for a minute.
  */
-export const fetchSentTransfers = async (
+const sentTransfersCache = new Map<string, { at: number; p: Promise<TransferRecord[] | null> }>();
+export const fetchSentTransfers = (
   username: string,
   settings?: { hiveRpcNode?: string; customHiveRpcNodes?: string[]; autoSwitchHiveNode?: boolean }
-): Promise<TransferRecord[]> => {
-  try {
-    const { primary, fallback, autoSwitch } = getHiveNodes(settings);
-    const data = await rpcFetchWithFallback(
-      { jsonrpc: '2.0', method: 'condenser_api.get_account_history', params: [username, -1, 1000, 4], id: 1 },
-      primary, fallback, autoSwitch
-    );
-    const me = username.toLowerCase();
-    return parseTransferOps(data?.result || []).filter(r => r.from.toLowerCase() === me);
-  } catch {
-    return [];   // suggestions only
-  }
+): Promise<TransferRecord[] | null> => {
+  const me = username.toLowerCase();
+  const hit = sentTransfersCache.get(me);
+  if (hit && Date.now() - hit.at < 60_000) return hit.p;
+  const p = (async () => {
+    try {
+      const { primary, fallback, autoSwitch } = getHiveNodes(settings);
+      const data = await rpcFetchWithFallback(
+        { jsonrpc: '2.0', method: 'condenser_api.get_account_history', params: [username, -1, 1000, 4], id: 1 },
+        primary, fallback, autoSwitch
+      );
+      if (!Array.isArray(data?.result)) throw new Error('no result');
+      return parseTransferOps(data.result).filter(r => r.from.toLowerCase() === me);
+    } catch {
+      sentTransfersCache.delete(me);   // do not cache a failure
+      return null;
+    }
+  })();
+  sentTransfersCache.set(me, { at: Date.now(), p });
+  return p;
 };
 
 export const fetchHbdInterestRate = async (

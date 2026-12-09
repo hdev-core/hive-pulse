@@ -14,40 +14,66 @@
  * and the Hive-Engine token contract's `ACCOUNT_BLACKLIST` (hivesmartcontracts `tokens.js`).
  * Checked December 2026. Defunct exchanges stay listed: a send to them is no less lost.
  */
-export const EXCHANGE_ACCOUNTS: Readonly<Record<string, string>> = Object.freeze({
-  'deepcrypto8': 'Binance',
-  'bdhivesteem': 'Binance',
-  'binance-hot': 'Binance',
-  'binance-hot2': 'Binance',
-  'user.dunamu': 'Upbit',
-  'upbit-exchange': 'Upbit',
-  'huobi-pro': 'HTX',
-  'huobi-withdrawal': 'HTX',
-  'mxchive': 'MEXC',
-  'probithive': 'ProBit',
-  'probitred': 'ProBit',
-  'probitsteem': 'ProBit',
-  'gateiodeposit': 'Gate',
-  'coinexdeposit': 'CoinEx',
-  'bitgethive': 'Bitget',
-  'blocktrades': 'BlockTrades',
-  'changelly': 'Changelly',
-  'gopax-deposit': 'GOPAX',
-  'hitbtc-exchange': 'HitBTC',
-  'bittrex': 'Bittrex',
-  'poloniex': 'Poloniex',
-  'bitvavo': 'Bitvavo',
-  'ionomy': 'Ionomy',
-  'onepagex': 'OnePageX',
+export interface ExchangeAccount {
+  exchange: string;
+  /** `wallet`: a hot/withdrawal wallet that pays out. Nothing sent to it is credited. */
+  role: 'deposit' | 'wallet';
+}
+
+const D = (exchange: string): ExchangeAccount => ({ exchange, role: 'deposit' });
+const W = (exchange: string): ExchangeAccount => ({ exchange, role: 'wallet' });
+
+export const EXCHANGE_ACCOUNTS: Readonly<Record<string, ExchangeAccount>> = Object.freeze({
+  'deepcrypto8': D('Binance'),
+  'bdhivesteem': D('Binance'),
+  // Wallets, checked on chain Dec 2026: binance-hot, huobi-withdrawal and probitred make ~95%
+  // outgoing transfers; binance-hot2 is a treasury fed by bdhivesteem.
+  'binance-hot': W('Binance'),
+  'binance-hot2': W('Binance'),
+  'user.dunamu': D('Upbit'),
+  'upbit-exchange': D('Upbit'),
+  'huobi-pro': D('HTX'),
+  'huobi-withdrawal': W('HTX'),
+  'mxchive': D('MEXC'),
+  'probithive': D('ProBit'),
+  'probitred': W('ProBit'),
+  'probitsteem': D('ProBit'),
+  'gateiodeposit': D('Gate'),
+  'coinexdeposit': D('CoinEx'),
+  'bitgethive': D('Bitget'),
+  'blocktrades': D('BlockTrades'),
+  'changelly': D('Changelly'),
+  'gopax-deposit': D('GOPAX'),
+  'hitbtc-exchange': D('HitBTC'),
+  'bittrex': D('Bittrex'),
+  'poloniex': D('Poloniex'),
+  'bitvavo': D('Bitvavo'),
+  'ionomy': D('Ionomy'),
+  'onepagex': D('OnePageX'),
   // Left out of the Hive-Engine blacklist's names: `coinbasebase` is an impersonation account
-  // that Scam Shield already blocks outright (Coinbase has no Hive deposit account), and
-  // `orinoco` could not be confirmed as an exchange; demanding a memo for it would be wrong.
+  // on Scam Shield's scam list (Coinbase has no Hive deposit account), and `orinoco` could not
+  // be confirmed as an exchange; demanding a memo for it would be wrong.
 });
+
+/**
+ * Whether an exchange credits HBD, per Hive Keychain's own list (hive-keychain-commons
+ * `exchanges.utils.ts`, `acceptedCoins`). Missing means unknown: HBD then gets a caution
+ * rather than a block.
+ */
+const ACCEPTS_HBD: Readonly<Record<string, boolean>> = Object.freeze({
+  Binance: false, Gate: false, HTX: false, Upbit: true,
+});
+
+/** Swap services that issue a fresh memo per order: an old memo is never the right one. */
+const PER_ORDER_MEMO = new Set(['Changelly']);
 
 const clean = (name: string) => (name || '').replace('@', '').trim().toLowerCase();
 
 /** The exchange behind `account`, or null when it is not a known exchange account. */
-export const exchangeFor = (account: string): string | null => EXCHANGE_ACCOUNTS[clean(account)] ?? null;
+export const exchangeFor = (account: string): string | null => EXCHANGE_ACCOUNTS[clean(account)]?.exchange ?? null;
+
+/** True when the last memo used with `account` must not be offered again. */
+export const memoIsPerOrder = (account: string): boolean => PER_ORDER_MEMO.has(exchangeFor(account) ?? '');
 
 export interface ExchangeCheck {
   /** `block`: the send is refused. `warn`: shown, but the send may go ahead. */
@@ -57,13 +83,21 @@ export interface ExchangeCheck {
 }
 
 /**
- * HIVE/HBD send to an exchange. Blocks a missing memo and an encrypted one (Keychain encrypts
- * any memo starting with `#`, and the exchange cannot decrypt it). Warns on HBD, which many
- * exchanges do not list. Returns null when the recipient is not an exchange or all is well.
+ * HIVE/HBD send to an exchange. Blocks a send to a withdrawal wallet, a missing memo, an
+ * encrypted one (Keychain encrypts any memo starting with `#`, and the exchange cannot
+ * decrypt it) and HBD where the exchange is known not to credit it; cautions on HBD where
+ * that is unknown. Returns null when the recipient is not an exchange or all is well.
  */
 export const checkExchangeTransfer = (to: string, memo: string, currency: 'HIVE' | 'HBD'): ExchangeCheck | null => {
-  const exchange = exchangeFor(to);
-  if (!exchange) return null;
+  const entry = EXCHANGE_ACCOUNTS[clean(to)];
+  if (!entry) return null;
+  const { exchange } = entry;
+  if (entry.role === 'wallet') {
+    return {
+      level: 'block', exchange,
+      message: `@${clean(to)} is a ${exchange} withdrawal wallet, not a deposit account, and nothing sent to it is credited. Send to the account shown on ${exchange}'s HIVE deposit page.`,
+    };
+  }
   const m = (memo || '').trim();
   if (!m) {
     return {
@@ -77,7 +111,13 @@ export const checkExchangeTransfer = (to: string, memo: string, currency: 'HIVE'
       message: `A memo starting with # is sent encrypted, and ${exchange} cannot read it. Remove the # and paste the deposit memo exactly as ${exchange} shows it.`,
     };
   }
-  if (currency === 'HBD') {
+  if (currency === 'HBD' && ACCEPTS_HBD[exchange] === false) {
+    return {
+      level: 'block', exchange,
+      message: `${exchange} accepts HIVE deposits, not HBD. HBD sent here is not credited. Convert it to HIVE first, or send HIVE.`,
+    };
+  }
+  if (currency === 'HBD' && ACCEPTS_HBD[exchange] === undefined) {
     return {
       level: 'warn', exchange,
       message: `Many exchanges list HIVE but not HBD. Check that ${exchange} accepts HBD deposits before you send.`,
@@ -113,6 +153,35 @@ export const lastMemoTo = (
     if (clean(r.from) !== me || clean(r.to) !== target) continue;
     const m = (r.memo || '').trim();
     if (m && !m.startsWith('#')) return m;
+  }
+  return null;
+};
+
+/**
+ * The exchange block, if any, for a whole operation array: the signing layer's copy of the
+ * form checks, so a future call site cannot skip them. Only blocks; never overridable.
+ */
+export const exchangeBlockForOps = (operations: any[]): ExchangeCheck | null => {
+  for (const op of operations || []) {
+    if (!Array.isArray(op) || op.length < 2 || !op[1] || typeof op[1] !== 'object') continue;
+    const [name, p] = op as [string, any];
+    let check: ExchangeCheck | null = null;
+    if (name === 'transfer' || name === 'recurrent_transfer') {
+      // Amount is "1.000 HBD" in legacy ops, or { amount, nai } where HBD's nai is @@000000013.
+      const isHbd = /\bHBD\b/.test(typeof p.amount === 'string' ? p.amount : '') || p.amount?.nai === '@@000000013';
+      const currency = isHbd ? 'HBD' : 'HIVE';
+      check = checkExchangeTransfer(String(p.to ?? ''), String(p.memo ?? ''), currency);
+    } else if (name === 'custom_json' && p.id === 'ssc-mainnet-hive') {
+      let json: any;
+      try { json = JSON.parse(p.json || '{}'); } catch { continue; }
+      for (const a of Array.isArray(json) ? json : [json]) {
+        if (a?.contractName === 'tokens' && a?.contractAction === 'transfer' && typeof a?.contractPayload?.to === 'string') {
+          check = checkExchangeTokenTransfer(a.contractPayload.to);
+          if (check) break;
+        }
+      }
+    }
+    if (check?.level === 'block') return check;
   }
   return null;
 };

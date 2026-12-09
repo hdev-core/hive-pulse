@@ -7,7 +7,7 @@ import { assessRecipient, RiskAssessment, riskToastMessage } from '../utils/scam
 import { ScamWarning } from './ScamWarning';
 import { RecipientField } from './RecipientField';
 import { MemoField } from './MemoField';
-import { checkExchangeTransfer, exchangeFor, lastMemoTo } from '../utils/exchanges';
+import { checkExchangeTransfer, exchangeFor, lastMemoTo, memoIsPerOrder } from '../utils/exchanges';
 
 type Tab = 'send' | 'receive' | 'history';
 
@@ -44,15 +44,19 @@ export const SendForm: React.FC<SendFormProps> = ({ username, balances, settings
   const [riskAcknowledged, setRiskAcknowledged] = useState(false);
 
   // Transfers this account sent, from its last 1,000 transfers. The History tab's 20 are not
-  // enough: on an account that receives daily payouts they can all be incoming. Until it
-  // loads, the History page stands in.
+  // enough: on an account that receives daily payouts they can all be incoming. Read on the
+  // first interaction with the form, not on mount: wallet panels are hidden rather than
+  // unmounted, so a mount-time read would cost a 1,000-op call on every wallet open. Until it
+  // loads, or if it fails, the History page stands in.
+  const [wantSent, setWantSent] = useState(false);
   const [sent, setSent] = useState<TransferRecord[] | null>(null);
+  useEffect(() => { setWantSent(false); setSent(null); }, [username]);
   useEffect(() => {
+    if (!wantSent) return;
     let cancelled = false;
-    setSent(null);
-    fetchSentTransfers(username, settings).then(r => { if (!cancelled) setSent(r); });
+    fetchSentTransfers(username, settings).then(r => { if (!cancelled && r) setSent(r); });
     return () => { cancelled = true; };
-  }, [username]);
+  }, [wantSent, username]);
   const sentRecords = sent ?? history;
 
   // Everyone this account has actually paid, most recent first. Doubles as the autocomplete
@@ -69,15 +73,21 @@ export const SendForm: React.FC<SendFormProps> = ({ username, balances, settings
   // a trusted set to compare against on the very first send.
   useEffect(() => { loadHistory(); }, [username]);
 
+  // A new recipient always needs a fresh acknowledgement. A late-arriving trusted set does
+  // not, unless it changes what the warning is about (handled where the risk is computed).
+  const riskKey = React.useRef('');
+  useEffect(() => { setRiskAcknowledged(false); riskKey.current = ''; }, [recipient]);
+
   // Validate recipient with debounce
   useEffect(() => {
     setRecipientValid(null);
-    setRisk(null);
-    setRiskAcknowledged(false);
-    if (!recipient.trim() || recipient.trim().length < 3) return;
+    if (!recipient.trim() || recipient.trim().length < 3) { setRisk(null); return; }
 
     // Risk is local and synchronous — surface it immediately, don't wait on the network.
-    setRisk(assessRecipient(recipient, trustedAccounts));
+    const next = assessRecipient(recipient, trustedAccounts);
+    const key = `${next.level}:${next.kind}`;
+    if (key !== riskKey.current) { riskKey.current = key; setRiskAcknowledged(false); }
+    setRisk(next);
 
     const t = setTimeout(async () => {
       setValidating(true);
@@ -135,7 +145,10 @@ export const SendForm: React.FC<SendFormProps> = ({ username, balances, settings
   const cleanRecipient = recipient.replace('@', '').trim().toLowerCase();
   const exchange = exchangeFor(cleanRecipient);
   const exchangeCheck = checkExchangeTransfer(cleanRecipient, memo, currency);
-  const lastMemo = React.useMemo(() => lastMemoTo(sentRecords, username, cleanRecipient), [sentRecords, username, cleanRecipient]);
+  const lastMemo = React.useMemo(
+    () => memoIsPerOrder(cleanRecipient) ? null : lastMemoTo(sentRecords, username, cleanRecipient),
+    [sentRecords, username, cleanRecipient]
+  );
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -171,7 +184,8 @@ export const SendForm: React.FC<SendFormProps> = ({ username, balances, settings
     setSendResult({ ok: result.success, msg: result.success ? `Sent ${formattedAmount} ${currency} to @${clean}` : (result.error || 'Transfer failed.') });
     if (result.success) {
       // Suggest this recipient and memo next time without waiting for a history reload.
-      setSent(prev => [{ trxId: '', timestamp: '', from: username, to: clean, amount: `${formattedAmount} ${currency}`, memo: sentMemo }, ...(prev ?? [])]);
+      // Before the 1,000-op read lands, `sent` stays null so the History fallback still applies.
+      setSent(prev => prev && [{ trxId: '', timestamp: '', from: username, to: clean, amount: `${formattedAmount} ${currency}`, memo: sentMemo }, ...prev]);
       setRecipient('');
       setAmount('');
       setMemo('');
@@ -213,7 +227,8 @@ export const SendForm: React.FC<SendFormProps> = ({ username, balances, settings
 
       {/* Send tab */}
       {tab === 'send' && (
-        <form onSubmit={handleSend} className="p-4 space-y-3">
+        <form onSubmit={handleSend} className="p-4 space-y-3"
+          onFocusCapture={() => setWantSent(true)} onPointerDownCapture={() => setWantSent(true)}>
           <RecipientField
             value={recipient}
             onChange={setRecipient}

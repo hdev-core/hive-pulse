@@ -806,35 +806,11 @@ export const transferRecipients = (records: TransferRecord[], username: string):
   return seen;
 };
 
-export const fetchTransferHistory = async (
-  username: string,
-  settings?: { hiveRpcNode?: string; customHiveRpcNodes?: string[]; autoSwitchHiveNode?: boolean },
-  start: number = -1
-): Promise<{ records: TransferRecord[]; nextCursor: number | null }> => {
-  const { primary, fallback, autoSwitch } = getHiveNodes(settings);
-  // Same clamp as fetchAccountHistoryFinance, and for the same reason: condenser asserts
-  // `start >= limit - 1`, so the final page of an account whose transfer count is not a
-  // multiple of PAGE_SIZE was rejected outright. Here it threw rather than reading as an
-  // empty page, and SendForm.tsx rendered the raw assert text at the user.
-  const effLimit = start >= 0 ? Math.min(PAGE_SIZE, start + 1) : PAGE_SIZE;
-  // operation_filter_low bitmask: transfer = op type 2 → 1 << 2 = 4
-  const data = await rpcFetchWithFallback(
-    { jsonrpc: '2.0', method: 'condenser_api.get_account_history', params: [username, start, effLimit, 4], id: 1 },
-    primary, fallback, autoSwitch
-  );
-
-  if (data.error) throw new Error(data.error.message || JSON.stringify(data.error));
-
-  const ops: any[] = data.result || [];
-  if (!ops.length) return { records: [], nextCursor: null };
-
-  // ops are [seq, entry] tuples sorted oldest-first; oldest seq is ops[0][0]
-  const oldestSeq: number = Array.isArray(ops[0]) ? ops[0][0] : null;
-  const nextCursor = oldestSeq !== null && oldestSeq > 0 ? oldestSeq - 1 : null;
-
+/** Transfer ops from an account-history page (oldest first) as records, newest first. */
+export const parseTransferOps = (ops: any[]): TransferRecord[] => {
   const transfers: TransferRecord[] = [];
   // iterate newest-first
-  for (let i = ops.length - 1; i >= 0; i--) {
+  for (let i = (ops || []).length - 1; i >= 0; i--) {
     const entry = Array.isArray(ops[i]) ? ops[i][1] : ops[i];
     if (!entry) continue;
 
@@ -861,7 +837,58 @@ export const fetchTransferHistory = async (
       memo: opValue.memo || '',
     });
   }
-  return { records: transfers, nextCursor };
+  return transfers;
+};
+
+export const fetchTransferHistory = async (
+  username: string,
+  settings?: { hiveRpcNode?: string; customHiveRpcNodes?: string[]; autoSwitchHiveNode?: boolean },
+  start: number = -1
+): Promise<{ records: TransferRecord[]; nextCursor: number | null }> => {
+  const { primary, fallback, autoSwitch } = getHiveNodes(settings);
+  // Same clamp as fetchAccountHistoryFinance, and for the same reason: condenser asserts
+  // `start >= limit - 1`, so the final page of an account whose transfer count is not a
+  // multiple of PAGE_SIZE was rejected outright. Here it threw rather than reading as an
+  // empty page, and SendForm.tsx rendered the raw assert text at the user.
+  const effLimit = start >= 0 ? Math.min(PAGE_SIZE, start + 1) : PAGE_SIZE;
+  // operation_filter_low bitmask: transfer = op type 2 → 1 << 2 = 4
+  const data = await rpcFetchWithFallback(
+    { jsonrpc: '2.0', method: 'condenser_api.get_account_history', params: [username, start, effLimit, 4], id: 1 },
+    primary, fallback, autoSwitch
+  );
+
+  if (data.error) throw new Error(data.error.message || JSON.stringify(data.error));
+
+  const ops: any[] = data.result || [];
+  if (!ops.length) return { records: [], nextCursor: null };
+
+  // ops are [seq, entry] tuples sorted oldest-first; oldest seq is ops[0][0]
+  const oldestSeq: number = Array.isArray(ops[0]) ? ops[0][0] : null;
+  const nextCursor = oldestSeq !== null && oldestSeq > 0 ? oldestSeq - 1 : null;
+
+  return { records: parseTransferOps(ops), nextCursor };
+};
+
+/**
+ * HIVE/HBD transfers `username` sent, newest first, from the last 1,000 transfers of either
+ * direction. The paged history above holds only 20, and on an account that receives daily
+ * payouts those 20 can all be incoming, leaving no recipients or memos to suggest.
+ */
+export const fetchSentTransfers = async (
+  username: string,
+  settings?: { hiveRpcNode?: string; customHiveRpcNodes?: string[]; autoSwitchHiveNode?: boolean }
+): Promise<TransferRecord[]> => {
+  try {
+    const { primary, fallback, autoSwitch } = getHiveNodes(settings);
+    const data = await rpcFetchWithFallback(
+      { jsonrpc: '2.0', method: 'condenser_api.get_account_history', params: [username, -1, 1000, 4], id: 1 },
+      primary, fallback, autoSwitch
+    );
+    const me = username.toLowerCase();
+    return parseTransferOps(data?.result || []).filter(r => r.from.toLowerCase() === me);
+  } catch {
+    return [];   // suggestions only
+  }
 };
 
 export const fetchHbdInterestRate = async (
@@ -1378,7 +1405,8 @@ export const parseSentTokenTransfers = (ops: any[], username: string): HeTransfe
       if (action?.contractName !== 'tokens' || action?.contractAction !== 'transfer') continue;
       const to = typeof payload?.to === 'string' ? payload.to.replace('@', '').trim().toLowerCase() : '';
       if (!to) continue;
-      rows.push({ from: me, to, symbol: String(payload.symbol || '').toUpperCase(), timestamp: ts });
+      const memo = typeof payload?.memo === 'string' ? payload.memo : '';
+      rows.push({ from: me, to, symbol: String(payload.symbol || '').toUpperCase(), timestamp: ts, memo });
     }
   }
   return rows;

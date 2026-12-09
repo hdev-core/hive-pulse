@@ -232,6 +232,41 @@ describe('#19 defect 2c: a panel remounted by SPA navigation starts a new draft'
     expect(storage.data.get(kwStoreKey('/publish'))).toEqual({ kw: 'the', permlink: 'week-19-mountain-hike' });
   });
 
+  it('restarts when the path moves under a panel that never unmounted', async () => {
+    // /publish -> /e/@alice/other-post is an SPA hop between two editors: the panel stays
+    // mounted, `active` stays true, and no fresh-mount start() ever runs.
+    const storage = fakeStorage();
+    const path = { p: '/publish' };
+    const s = createKeywordSession({
+      storage: () => storage, path: () => path.p, detect: autoDetectKeyword, rerun: () => {},
+    });
+    await s.start();
+    s.save('the', 'Week 19 Mountain Hike');
+    expect(s.resolve('Week 19 Mountain Hike', BODY)).toMatchObject({ kw: 'the', source: 'user' });
+
+    path.p = '/e/@alice/other-post';
+    expect(s.resolve(TITLE, BODY).source).not.toBe('user'); // first analysis on the new path
+    await s.followPath();
+    expect(s.resolve(TITLE, BODY)).toMatchObject({ kw: 'sister', source: 'auto' });
+    expect(storage.data.has(kwStoreKey('/e/@alice/other-post'))).toBe(false);
+    expect(storage.data.get(kwStoreKey('/publish'))).toEqual({ kw: 'the', permlink: 'week-19-mountain-hike' });
+  });
+
+  it('does not restart on a React rebuild that stays on the same path', async () => {
+    const storage = fakeStorage();
+    const s = createKeywordSession({
+      storage: () => storage, path: () => '/publish', detect: autoDetectKeyword, rerun: () => {},
+    });
+    await s.start();
+    s.save('hike', '');                       // typed before any title: nothing to restore by
+    await s.followPath();
+    expect(s.resolve('', BODY)).toMatchObject({ kw: 'hike', source: 'user' });
+  });
+
+  it('compose.ts follows the path from the poll', () => {
+    expect(composeSrc).toMatch(/if \(active\) void kwSession\.followPath\(\);/);
+  });
+
   it('compose.ts restarts the session on every fresh mount', () => {
     expect(composeSrc).toMatch(/if \(!active\) \{ kwSession\.start\(\); injectPanel\('initial'\);/);
   });

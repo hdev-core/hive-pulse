@@ -160,11 +160,17 @@ export const createKeywordSession = (o: KeywordSessionOptions) => {
   let savedPermlink = '';
   // A restore still in flight from an earlier mount must not land on this one.
   let generation = 0;
+  // The path this session started on. A different path is a different draft, even when
+  // the panel never unmounted: PeakD /publish -> /e/@a/other is an SPA navigation between
+  // two editors, and so is "New post" clicked before the 3 s poll noticed the post page.
+  let startedPath: string | null = null;
+  let started: Promise<void> = Promise.resolve();
 
   return {
     /** A panel has just mounted: forget the last post, restore this path's record. */
     start(): Promise<void> {
       const gen = ++generation;
+      startedPath = o.path();
       state = fresh();
       savedPermlink = '';
       const restore = loadKeyword(o.storage(), o.path()).then(rec => {
@@ -174,11 +180,20 @@ export const createKeywordSession = (o: KeywordSessionOptions) => {
         // keystroke or RPC round trip.
         if (state.restored) o.rerun();
       });
-      return settleRestore(restore, o.timeoutMs ?? 1500, () => {
+      started = settleRestore(restore, o.timeoutMs ?? 1500, () => {
         if (gen !== generation) return;
         state = { ...state, restored: true };
         o.rerun();
       });
+      return started;
+    },
+
+    /**
+     * Restart if the URL path has moved since start(). React rebuilds on the SAME path do
+     * not restart. Resolves when the current session's restore has settled.
+     */
+    followPath(): Promise<void> {
+      return startedPath !== null && o.path() !== startedPath ? this.start() : started;
     },
 
     /** The author typed (or cleared) a keyword. */
@@ -190,6 +205,9 @@ export const createKeywordSession = (o: KeywordSessionOptions) => {
 
     /** The keyword to score this analysis with. */
     resolve(title: string, content: string): KwState {
+      // Before anything is saved: the old draft's keyword must never be written under the
+      // new path or the new permlink.
+      void this.followPath();
       const permlink = draftPermlink(o.path(), title);
       state = resolveKeyword(state, permlink, title, content, o.detect);
       // The record follows the title, so retitling a draft does not orphan its keyword.

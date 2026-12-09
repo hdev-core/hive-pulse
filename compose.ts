@@ -1683,6 +1683,9 @@ if (composePattern) {
       if (!isComposePage()) { removePanel(); clearInterval(pollTimer!); pollTimer = null; return; }
       // React rebuilds may have wiped our panel — guarantee a re-mount within 3s
       if (active && !document.getElementById(PANEL_ID)) { injectPanel('poll'); return; }
+      // The site's own pushState is invisible from this isolated world, so the poll is one
+      // of the few places a path change shows up. A new path is a new draft.
+      if (active) void kwSession.followPath();
       if (active && contentSig() !== lastSig) safeRun();
     }, 3000);
   };

@@ -138,16 +138,27 @@ export function rshareRate(
 
 /**
  * Collapse vote edits: a voter who changes their vote on the same post emits another
- * effective_comment_vote, and only the latest one stands. An edit to 0 is an unvote.
+ * effective_comment_vote, and only the latest one stands.
+ *
+ * rshares 0 is ambiguous. Every vote below the dust threshold is recorded with effective
+ * rshares 0 (a small account's votes are ALL like that: 477 of 477 for one measured
+ * account), and an unvote is also a 0. So a 0 is read as an unvote only when an earlier
+ * non-zero vote by the same voter on the same post is in the history read; otherwise it is
+ * a real vote worth $0. A dust DOWNvote is indistinguishable from a dust upvote here and
+ * counts as an upvote; an unvote whose original vote predates the history read counts as
+ * a $0 vote. Both are rare enough not to justify reading the plain `vote` op as well,
+ * which would double the history pages.
  */
 export function latestVotes(events: VoteEvent[]): VoteEvent[] {
-  const byKey = new Map<string, VoteEvent>();
-  for (const e of events) {
+  const byKey = new Map<string, { latest: VoteEvent; hadNonZero: boolean }>();
+  for (const e of [...events].sort((a, b) => a.seq - b.seq)) {
     const key = `${e.voter}|${e.author}|${e.permlink}`;
     const prev = byKey.get(key);
-    if (!prev || e.seq > prev.seq) byKey.set(key, e);
+    byKey.set(key, { latest: e, hadNonZero: (prev?.hadNonZero ?? false) || e.rshares !== 0 });
   }
-  return [...byKey.values()];
+  return [...byKey.values()]
+    .filter(({ latest, hadNonZero }) => !(latest.rshares === 0 && hadNonZero))
+    .map(({ latest }) => latest);
 }
 
 export const quietDaysFor = (windowDays: number): number => (windowDays >= 90 ? 14 : 10);
@@ -177,13 +188,12 @@ export function aggregateSupporters(events: VoteEvent[], opts: AggregateOptions)
 
   for (const e of inWindow) {
     if (e.voter === e.author) continue;                  // self-votes are not support
-    if (e.voter === user && e.rshares > 0) {
+    if (e.voter === user && e.rshares >= 0) {        // dust votes count as voting back
       outgoing.set(e.author, (outgoing.get(e.author) ?? 0) + 1);
       continue;
     }
     if (e.author !== user || e.voter === user) continue;
     if (e.rshares < 0) { down.set(e.voter, (down.get(e.voter) ?? 0) + 1); continue; }
-    if (e.rshares === 0) continue;                       // unvoted
     if (e.ts >= quietStart) anyRecentIncoming = true;
     const s = map.get(e.voter) ?? {
       account: e.voter, votes: 0, value: 0, firstVoteMs: e.ts, lastVoteMs: e.ts, votedBack: 0, earlierVotes: 0,
@@ -339,7 +349,9 @@ export interface LatestPost {
   author: string;
   permlink: string;
   title?: string;
-  created: string;
+  created?: string;
+  /** When the post pays out; votes are refused after this. */
+  payout_at?: string;
   is_paidout?: boolean;
   active_votes?: { voter: string; rshares?: number | string }[];
 }
@@ -348,15 +360,26 @@ export type VoteBackCheck =
   | { ok: true; author: string; permlink: string; title?: string }
   | { ok: false; reason: 'no-post' | 'paid-out' | 'already-voted' };
 
-/** Decide whether the supporter's latest post can take a vote from `user`. */
+/**
+ * Decide whether the supporter's latest post can take a vote from `user`.
+ *
+ * Payout uses the post's own `payout_at`, falling back to created + 7 days. There is no
+ * 12-hour upvote lockout to allow for: measured on chain (Dec 2026), non-dust upvotes
+ * landed 11.0 h, 11.2 h and 4.3 h before payout on @hdev's posts.
+ *
+ * Any entry for the user in active_votes means already voted, including a dust vote
+ * recorded at rshares 0. Bridge caps active_votes, so the caller confirms with
+ * `hasVoted` (database_api.list_votes) before broadcasting.
+ */
 export function checkVoteBack(post: LatestPost | null | undefined, user: string, nowMs: number): VoteBackCheck {
   if (!post?.author || !post.permlink) return { ok: false, reason: 'no-post' };
-  const created = hiveTimeToMs(post.created);
-  if (post.is_paidout || !Number.isFinite(created) || nowMs - created >= PAYOUT_WINDOW_MS) {
+  const payoutAt = post.payout_at ? hiveTimeToMs(post.payout_at)
+    : post.created ? hiveTimeToMs(post.created) + PAYOUT_WINDOW_MS : NaN;
+  if (post.is_paidout || !Number.isFinite(payoutAt) || nowMs >= payoutAt) {
     return { ok: false, reason: 'paid-out' };
   }
   const me = lc(user);
-  if ((post.active_votes ?? []).some(v => lc(v.voter) === me && Number(v.rshares ?? 1) !== 0)) {
+  if ((post.active_votes ?? []).some(v => lc(v.voter) === me)) {
     return { ok: false, reason: 'already-voted' };
   }
   return { ok: true, author: post.author, permlink: post.permlink, title: post.title };

@@ -106,6 +106,28 @@ describe('aggregateSupporters', () => {
     expect(s.supporters[0].value).toBeCloseTo(2e12 * RATE, 6);
   });
 
+  it('counts a dust first vote (rshares 0) as a vote worth $0', () => {
+    // block 92643272: lolz.byte, weight 10000, effective rshares 0
+    const s = aggregateSupporters(parseVoteOps([ecv('lolz.byte', 'me', 0, 2, 'dev-update')]), base);
+    expect(s.supporters.map(x => [x.account, x.votes, x.value])).toEqual([['lolz.byte', 1, 0]]);
+  });
+
+  it('removes a real unvote: non-zero then 0 on the same post', () => {
+    const s = aggregateSupporters(parseVoteOps([
+      ecv('fickle', 'me', 3e12, 3, 'post-x'), ecv('fickle', 'me', 0, 2, 'post-x'),
+      ecv('dusty', 'me', 0, 3, 'post-x'), ecv('dusty', 'me', 0, 2, 'post-x'),   // dust re-vote stays
+    ]), base);
+    expect(s.supporters.map(x => [x.account, x.votes])).toEqual([['dusty', 1]]);
+  });
+
+  it('counts the user\'s dust votes toward reciprocity', () => {
+    const s = aggregateSupporters(parseVoteOps([
+      ecv('alice', 'me', 1e12, 1),
+      ecv('me', 'alice', 0, 2, 'a1'), ecv('me', 'alice', 0, 3, 'a2'),
+    ]), base);
+    expect(s.supporters[0].votedBack).toBe(2);
+  });
+
   it('counts reciprocity from the user\'s own outgoing votes in the window', () => {
     const s = aggregateSupporters(parseVoteOps([
       ecv('alice', 'me', 1e12, 1), ecv('bob', 'me', 1e12, 1),
@@ -236,8 +258,16 @@ describe('vote back', () => {
     expect(checkVoteBack(post({ created: iso(NOW - 8 * DAY_MS) }), 'me', NOW)).toEqual({ ok: false, reason: 'paid-out' });
     expect(checkVoteBack(post({ is_paidout: true }), 'me', NOW)).toEqual({ ok: false, reason: 'paid-out' });
   });
+  it('uses payout_at when present, with no 12-hour lockout before it', () => {
+    const p = post({ created: iso(NOW - 6.9 * DAY_MS), payout_at: iso(NOW + 3600_000) });
+    expect(checkVoteBack(p, 'me', NOW).ok).toBe(true);
+    expect(checkVoteBack(post({ payout_at: iso(NOW - 1000) }), 'me', NOW)).toEqual({ ok: false, reason: 'paid-out' });
+  });
   it('skips posts the user already voted', () => {
     expect(checkVoteBack(post({ active_votes: [{ voter: 'Me', rshares: 5 }] }), 'me', NOW)).toEqual({ ok: false, reason: 'already-voted' });
+  });
+  it('treats a dust entry (rshares 0) in active_votes as already voted', () => {
+    expect(checkVoteBack(post({ active_votes: [{ voter: 'me', rshares: 0 }] }), 'me', NOW)).toEqual({ ok: false, reason: 'already-voted' });
   });
   it('handles a supporter with no posts', () => {
     expect(checkVoteBack(null, 'me', NOW)).toEqual({ ok: false, reason: 'no-post' });

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Heart, RefreshCw, Loader, Copy, Check, ThumbsUp, ChevronDown, Moon, Info } from 'lucide-react';
 import { AppSettings } from '../types';
-import { fetchSupporterHistoryPage, fetchVoteValueRate, fetchLatestPost } from '../utils/hiveHelpers';
+import { fetchSupporterHistoryPage, fetchVoteValueRate, fetchLatestPost, hasVoted } from '../utils/hiveHelpers';
 import { broadcastKeychainOp, SCAM_SHIELD_BLOCKED } from '../utils/keychainHelpers';
 import {
   Supporter, SupporterReport, WindowDays, TtlCache, SUPPORTER_CACHE_TTL_MS, VOTE_WEIGHT_PRESETS,
@@ -25,8 +25,9 @@ type VoteState =
 
 const SHOWN_DEFAULT = 10;
 
-const fmtValue = (v: number): string =>
-  v <= 0 ? '—' : v < 0.01 ? '<$0.01' : `$${v.toFixed(v < 10 ? 2 : 0)}`;
+/** `priced` false means the reward-rate read failed, so there is no value to show at all. */
+const fmtValue = (v: number, priced: boolean): string =>
+  !priced ? '—' : v <= 0 ? '$0' : v < 0.01 ? '<$0.01' : `$${v.toFixed(v < 10 ? 2 : 0)}`;
 
 const daysAgo = (ms: number): string => {
   const d = Math.floor((Date.now() - ms) / 86_400_000);
@@ -46,7 +47,7 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
   const [report, setReport] = useState<SupporterReport | null>(() => reportCache.get(supporterCacheKey(username, 30)) ?? null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [sortBy, setSortBy] = useState<'votes' | 'value'>('votes');
+  const [sortBy, setSortBy] = useState<'votes' | 'value'>('value');
   const [weight, setWeight] = useState<number>(100);
   const [showAll, setShowAll] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -59,6 +60,14 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
   const windowRef = useRef(windowDays);
   windowRef.current = windowDays;
 
+  // Settings are read through a ref: App writes a fresh settings object (and a fresh
+  // customHiveRpcNodes array) on every settings save, including the background chat-token
+  // refresh, and depending on it reset the rows and refetched up to ten pages each time.
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  // Rows with a vote-back in flight; a second tap must not start a second broadcast.
+  const inFlight = useRef(new Set<string>());
+
   const load = useCallback(async (days: WindowDays, force = false) => {
     const key = supporterCacheKey(username, days);
     if (force) reportCache.delete(key);
@@ -69,8 +78,8 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
     setReport(null);
     try {
       const r = await loadSupporterReport(username, days, {
-        fetchPage: (start, limit) => fetchSupporterHistoryPage(username, start, limit, settings),
-        fetchRate: () => fetchVoteValueRate(settings),
+        fetchPage: (start, limit) => fetchSupporterHistoryPage(username, start, limit, settingsRef.current),
+        fetchRate: () => fetchVoteValueRate(settingsRef.current),
       });
       // A report whose price read failed shows no values; do not pin that for ten minutes.
       if (r.hbdPerRshare > 0) reportCache.set(key, r);
@@ -82,7 +91,7 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
     } finally {
       if (userRef.current === username && windowRef.current === days) setLoading(false);
     }
-  }, [username, settings.hiveRpcNode, settings.customHiveRpcNodes, settings.autoSwitchHiveNode]);
+  }, [username]);
 
   useEffect(() => {
     setVotes({});
@@ -92,6 +101,8 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
 
   const handleVoteBack = async (s: Supporter) => {
     const who = s.account;
+    if (inFlight.current.has(who)) return;
+    inFlight.current.add(who);
     const forUser = username;
     const setRow = (v: VoteState) => {
       if (userRef.current !== forUser) return;
@@ -99,37 +110,37 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
     };
     setRow({ state: 'working', msg: 'Finding their latest post…' });
     try {
-      const post = await fetchLatestPost(who, forUser, settings);
-      const check = checkVoteBack(post, forUser, Date.now());
+      const nodes = settingsRef.current;
+      const post = await fetchLatestPost(who, forUser, nodes);
+      let check = checkVoteBack(post, forUser, Date.now());
+      // bridge caps active_votes, so confirm against consensus state before signing.
+      if (!('reason' in check) && await hasVoted(check.author, check.permlink, forUser, nodes)) {
+        check = { ok: false, reason: 'already-voted' };
+      }
       if ('reason' in check) {
         setRow({
           state: 'skip',
           msg: check.reason === 'already-voted' ? 'You already voted their latest post.'
-             : check.reason === 'paid-out' ? 'Their latest post is past payout.'
+             : check.reason === 'paid-out' ? 'Their latest post has already paid out.'
              : 'They have no posts yet.',
         });
         return;
       }
       setRow({ state: 'working', msg: 'Confirm in Keychain…' });
+      // The popup usually closes when Keychain takes focus, so drop the cached reports now:
+      // a reopen must re-read history rather than show the old reciprocity count.
+      for (const d of [30, 90] as WindowDays[]) reportCache.delete(supporterCacheKey(forUser, d));
       const op = buildVoteOp(forUser, check.author, check.permlink, weight);
       const r = await broadcastKeychainOp(forUser, [op], 'Posting');
       if (!r.success) { setRow({ state: 'error', msg: friendlyKeychainError(r.error) }); return; }
       setRow({ state: 'done', msg: `Voted ${weight}% on “${(check.title || check.permlink).slice(0, 40)}”` });
       if (userRef.current !== forUser) return;
-      // Reflect it in the row and in the cached report so a reopen inside the TTL agrees.
-      const bump = (rep: SupporterReport): SupporterReport => ({
-        ...rep,
-        supporters: rep.supporters.map(x => x.account === who ? { ...x, votedBack: x.votedBack + 1 } : x),
-        goneQuiet: rep.goneQuiet.map(x => x.account === who ? { ...x, votedBack: x.votedBack + 1 } : x),
-      });
-      setReport(prev => prev ? bump(prev) : prev);
-      for (const d of [30, 90] as WindowDays[]) {
-        const k = supporterCacheKey(forUser, d);
-        const c = reportCache.get(k);
-        if (c) reportCache.set(k, bump(c), c.loadedAt);
-      }
+      const bump = (x: Supporter) => x.account === who ? { ...x, votedBack: x.votedBack + 1 } : x;
+      setReport(prev => prev && { ...prev, supporters: prev.supporters.map(bump), goneQuiet: prev.goneQuiet.map(bump) });
     } catch (e: any) {
       setRow({ state: 'error', msg: friendlyKeychainError(e?.message) });
+    } finally {
+      inFlight.current.delete(who);
     }
   };
 
@@ -152,6 +163,7 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
     : [];
   const shown = showAll ? sorted.slice(0, 50) : sorted.slice(0, SHOWN_DEFAULT);
   const partialDays = report?.coverage.capped ? coveredDays(report.coverage, report.loadedAt) : null;
+  const priced = (report?.hbdPerRshare ?? 0) > 0;
 
   const renderRow = (s: Supporter, quiet = false) => {
     const v = votes[s.account];
@@ -167,7 +179,7 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
           <div className="flex-1 min-w-0">
             <div className="flex items-baseline gap-1.5">
               <span className="text-xs font-semibold text-slate-800 truncate">@{s.account}</span>
-              {!quiet && <span className="text-[10px] text-slate-400 shrink-0">{fmtValue(s.value)}</span>}
+              {!quiet && <span className="text-[10px] text-slate-400 shrink-0">{fmtValue(s.value, priced)}</span>}
             </div>
             <div className="text-[10px] text-slate-500 truncate">
               {quiet
@@ -299,7 +311,7 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
         ) : report ? (
           <>
             <div className="px-3 py-1.5 text-[10px] text-slate-400 border-b border-slate-100">
-              {report.supporters.length} supporter{report.supporters.length === 1 ? '' : 's'} · {report.totalVotes} votes · ≈{fmtValue(report.totalValue)} est. value
+              {report.supporters.length} supporter{report.supporters.length === 1 ? '' : 's'} · {report.totalVotes} votes · ≈{fmtValue(report.totalValue, priced)} est. value
             </div>
             <div className="flex flex-col">{shown.map(s => renderRow(s))}</div>
             {sorted.length > SHOWN_DEFAULT && (
@@ -314,7 +326,7 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
             <div className="flex items-center justify-between gap-2 px-3 py-2 border-t border-slate-100 bg-slate-50/50">
               <span className="text-[10px] text-slate-400 leading-tight">
                 {report.hbdPerRshare > 0
-                  ? "Value is an estimate at today's reward rate."
+                  ? "Estimated vote value (author + curators) at today's reward rate."
                   : 'Vote values are unavailable right now.'}
                 {report.downvoters.length > 0 && ` ${report.downvoters.reduce((n, d) => n + d.count, 0)} downvote(s) not counted.`}
               </span>

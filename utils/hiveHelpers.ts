@@ -1499,3 +1499,27 @@ export const fetchLatestPost = async (
   if (data?.error) throw new Error(data.error.message || 'Could not read their latest post');
   return Array.isArray(data?.result) && data.result[0] ? data.result[0] : null;
 };
+
+/**
+ * Whether `voter` has a vote on author/permlink, read from consensus state. bridge caps
+ * `active_votes` at 1000 entries, so a popular post can hide the user's vote there.
+ * list_votes by_comment_voter starting at the exact key returns that vote first if it exists.
+ */
+export const hasVoted = async (
+  author: string,
+  permlink: string,
+  voter: string,
+  settings?: NodeSettings,
+): Promise<boolean> => {
+  const { primary, fallback, autoSwitch } = getHiveNodes(settings);
+  const data = await rpcFetchWithFallback(
+    { jsonrpc: '2.0', method: 'database_api.list_votes',
+      params: { start: [author, permlink, voter], limit: 1, order: 'by_comment_voter' }, id: 1 },
+    primary, fallback, autoSwitch
+  );
+  if (data?.error || !Array.isArray(data?.result?.votes)) {
+    throw new Error(data?.error?.message || 'Could not check for an existing vote');
+  }
+  const v = data.result.votes[0];
+  return !!v && v.author === author && v.permlink === permlink && v.voter === voter;
+};

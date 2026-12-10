@@ -42,6 +42,10 @@ const friendlyKeychainError = (msg?: string): string => {
   return msg;
 };
 
+// Vote-backs in flight, keyed voter|supporter. Module scope, not a ref: the panel remounts on
+// an account switch, and switching away and back mid-prompt must not allow a second broadcast.
+const inFlight = new Set<string>();
+
 export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, settings }) => {
   const [windowDays, setWindowDays] = useState<WindowDays>(30);
   const [report, setReport] = useState<SupporterReport | null>(() => reportCache.get(supporterCacheKey(username, 30)) ?? null);
@@ -65,8 +69,6 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
   // refresh, and depending on it reset the rows and refetched up to ten pages each time.
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
-  // Rows with a vote-back in flight; a second tap must not start a second broadcast.
-  const inFlight = useRef(new Set<string>());
 
   const load = useCallback(async (days: WindowDays, force = false) => {
     const key = supporterCacheKey(username, days);
@@ -100,9 +102,9 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
   }, [load, windowDays]);
 
   const handleVoteBack = async (s: Supporter) => {
-    const who = s.account;
-    if (inFlight.current.has(who)) return;
-    inFlight.current.add(who);
+    const who = `${username}|${s.account}`;
+    if (inFlight.has(who)) return;
+    inFlight.add(who);
     const forUser = username;
     const setRow = (v: VoteState) => {
       if (userRef.current !== forUser) return;
@@ -140,7 +142,7 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
     } catch (e: any) {
       setRow({ state: 'error', msg: friendlyKeychainError(e?.message) });
     } finally {
-      inFlight.current.delete(who);
+      inFlight.delete(who);
     }
   };
 

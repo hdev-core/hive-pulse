@@ -1511,6 +1511,9 @@ export const hasVoted = async (
   voter: string,
   settings?: NodeSettings,
 ): Promise<boolean> => {
+  // Account names on chain are lowercase; a mixed-case stored name would never match.
+  author = author.toLowerCase();
+  voter = voter.toLowerCase();
   const { primary, fallback, autoSwitch } = getHiveNodes(settings);
   const data = await rpcFetchWithFallback(
     { jsonrpc: '2.0', method: 'database_api.list_votes',

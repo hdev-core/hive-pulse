@@ -1,0 +1,320 @@
+/**
+ * Publish-time intelligence for the compose panel's "Insights" tab: the pure data logic,
+ * kept out of compose.ts so it can be tested under Node (compose.ts is a content-script
+ * IIFE that touches `document` and `chrome` on load).
+ *
+ * Everything here is ADVISORY. Nothing in this module feeds the SEO or GEO score, and
+ * nothing in the score reads it: the contest is judged by scripts/lib/seo-score.mjs and
+ * this file must never be imported there.
+ */
+
+/** Fewer posts than this and a percentile range is noise, so the panel says so instead. */
+export const MIN_SAMPLE = 5;
+
+/** How long a fetched author / community / tag result is reused, in milliseconds. */
+export const CACHE_TTL_MS = 10 * 60 * 1000;
+
+/** "1.234 HBD" → 1.234. Anything unparseable is 0, never NaN. Numbers pass through. */
+export const parseAsset = (v: unknown): number => {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+  if (typeof v !== 'string') return 0;
+  const n = parseFloat(v.trim().split(/\s+/)[0].replace(/,/g, ''));
+  return Number.isFinite(n) ? n : 0;
+};
+
+/** The minimal shape of a bridge post this module reads. */
+export interface InsightPost {
+  author?: string;
+  permlink?: string;
+  category?: string;
+  community?: string;
+  created?: string;
+  depth?: number;
+  is_paidout?: boolean;
+  payout?: number;
+  author_payout_value?: string;
+  curator_payout_value?: string;
+  pending_payout_value?: string;
+  max_accepted_payout?: string;
+  reblogged_by?: string[];
+  stats?: { is_pinned?: boolean };
+}
+
+/**
+ * A post's payout in HBD: what it was paid (author + curator) once paid out, plus whatever
+ * is still pending. Falls back to bridge's precomputed `payout` number when the strings
+ * are absent.
+ */
+export const postPayout = (p: InsightPost): number => {
+  const hasStrings = p.author_payout_value !== undefined || p.curator_payout_value !== undefined
+    || p.pending_payout_value !== undefined;
+  if (!hasStrings) return parseAsset(p.payout);
+  return parseAsset(p.author_payout_value) + parseAsset(p.curator_payout_value)
+    + parseAsset(p.pending_payout_value);
+};
+
+/** Hive timestamps are UTC with no zone suffix ("2026-12-08T14:21:57"). */
+export const parseHiveTime = (s: unknown): number => {
+  if (typeof s !== 'string' || !s) return NaN;
+  return Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(s) ? s : `${s}Z`);
+};
+
+/** Linear-interpolated percentile (p in 0..1) of an ASCENDING-sorted array. */
+export const percentile = (sorted: number[], p: number): number => {
+  if (!sorted.length) return NaN;
+  if (sorted.length === 1) return sorted[0];
+  const idx = Math.min(1, Math.max(0, p)) * (sorted.length - 1);
+  const lo = Math.floor(idx), hi = Math.ceil(idx);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo);
+};
+
+export const median = (values: number[]): number =>
+  percentile([...values].sort((a, b) => a - b), 0.5);
+
+/**
+ * The author's own root posts: written by them (not a reblog), top-level, and not posted
+ * with payout declined (a declined post would read as a 0 and drag the range down for a
+ * reason that has nothing to do with how it was received).
+ */
+export const ownRootPosts = (posts: InsightPost[], author: string): InsightPost[] => {
+  const a = author.toLowerCase();
+  return posts.filter(p =>
+    (p.author || '').toLowerCase() === a
+    && (p.depth ?? 0) === 0
+    && !(Array.isArray(p.reblogged_by) && p.reblogged_by.length > 0)
+    && !(p.max_accepted_payout !== undefined && parseAsset(p.max_accepted_payout) === 0));
+};
+
+export interface PayoutRange {
+  n: number;
+  tooSmall: boolean;
+  p25: number;
+  median: number;
+  p75: number;
+  /** The author's median in the chosen community/tag, when they have posts there. */
+  community?: { name: string; n: number; median: number };
+}
+
+export const payoutRange = (posts: InsightPost[], author: string, community?: string): PayoutRange => {
+  const own = ownRootPosts(posts, author);
+  const vals = own.map(postPayout).sort((a, b) => a - b);
+  const out: PayoutRange = {
+    n: vals.length,
+    tooSmall: vals.length < MIN_SAMPLE,
+    p25: percentile(vals, 0.25),
+    median: percentile(vals, 0.5),
+    p75: percentile(vals, 0.75),
+  };
+  if (community) {
+    const c = community.toLowerCase();
+    const inC = own.filter(p => (p.community || p.category || '').toLowerCase() === c);
+    if (inC.length) out.community = { name: community, n: inC.length, median: median(inC.map(postPayout)) };
+  }
+  return out;
+};
+
+export interface VoteLike { time?: string; rshares?: number | string }
+
+/**
+ * When votes land, by UTC hour. Each vote is weighted by its POSITIVE rshares (the stake
+ * behind it), so a whale's vote counts for what it moves and a dust vote for almost
+ * nothing. Downvotes carry no weight. If no vote in the set has rshares (all zero or
+ * missing), falls back to counting votes, so the shape is still shown.
+ */
+export const hourBuckets = (votes: VoteLike[]): { buckets: number[]; weighted: boolean; votes: number } => {
+  const timed = votes
+    .map(v => ({ t: parseHiveTime(v.time), r: Number(v.rshares) || 0 }))
+    .filter(v => Number.isFinite(v.t));
+  const weighted = timed.some(v => v.r > 0);
+  const buckets = new Array(24).fill(0);
+  for (const v of timed) buckets[new Date(v.t).getUTCHours()] += weighted ? Math.max(0, v.r) : 1;
+  return { buckets, weighted, votes: timed.length };
+};
+
+export interface BestWindow { start: number; width: number; share: number }
+
+/**
+ * The `width`-hour window (wrapping past midnight) holding the most weight. `share` is its
+ * fraction of the day's total. Null when there is nothing to rank. Ties go to the earliest
+ * start hour, so the answer is stable.
+ */
+export const bestWindow = (buckets: number[], width = 3): BestWindow | null => {
+  const total = buckets.reduce((s, x) => s + x, 0);
+  if (!(total > 0) || buckets.length !== 24) return null;
+  const w = Math.max(1, Math.min(24, Math.round(width)));
+  let best = -1, bestStart = 0;
+  for (let s = 0; s < 24; s++) {
+    let sum = 0;
+    for (let k = 0; k < w; k++) sum += buckets[(s + k) % 24];
+    if (sum > best) { best = sum; bestStart = s; }
+  }
+  return { start: bestStart, width: w, share: best / total };
+};
+
+const hh = (h: number) => `${String(((h % 24) + 24) % 24).padStart(2, '0')}:00`;
+
+/** "14:00–17:00" for start 14, width 3; offsetMinutes shifts it into a local zone. */
+export const formatWindow = (start: number, width: number, offsetMinutes = 0): string => {
+  const shift = offsetMinutes / 60;
+  // Whole-hour zones show whole hours; a :30/:45 zone is rounded down, and the label says so.
+  const s = Math.floor(start + shift);
+  return `${hh(s)}–${hh(s + width)}`;
+};
+
+/**
+ * "UTC+3", "UTC-4:30", "UTC". Takes minutes EAST of UTC, i.e. -Date#getTimezoneOffset().
+ */
+export const utcOffsetLabel = (offsetMinutes: number): string => {
+  if (!offsetMinutes) return 'UTC';
+  const sign = offsetMinutes > 0 ? '+' : '-';
+  const abs = Math.abs(offsetMinutes), h = Math.floor(abs / 60), m = abs % 60;
+  return `UTC${sign}${h}${m ? `:${String(m).padStart(2, '0')}` : ''}`;
+};
+
+export type TagHint = 'trending' | 'busy' | 'steady' | 'quiet';
+
+export interface TagStats {
+  tag: string;
+  /** Root posts created in the window that were found. */
+  count: number;
+  /** True when more posts exist past what was fetched and all of it is in the window, so `count` is a floor. */
+  capped: boolean;
+  /** Days the counted posts actually span (<= windowDays). */
+  spanDays: number;
+  perDay: number;
+  medianPayout: number;
+  hint: TagHint;
+}
+
+/**
+ * Activity and payout for one tag, from its most recent created posts. `more` says the
+ * fetch stopped at its cap with posts still left: if every fetched post is inside the
+ * window the true count is higher, so it is reported as a floor and the rate is measured
+ * over the span the fetched posts actually cover. Pinned posts are ignored (a community
+ * can pin an old post to the top of its feed).
+ */
+export const tagStats = (
+  tag: string, posts: InsightPost[], now: number, opts: { windowDays?: number; more?: boolean; trending?: boolean } = {},
+): TagStats => {
+  const windowDays = opts.windowDays ?? 7;
+  const since = now - windowDays * 86400000;
+  const roots = posts.filter(p => (p.depth ?? 0) === 0 && !p.stats?.is_pinned);
+  const inWin = roots.filter(p => { const t = parseHiveTime(p.created); return Number.isFinite(t) && t >= since && t <= now + 60000; });
+  const capped = !!opts.more && roots.length > 0 && inWin.length === roots.length;
+  const oldest = inWin.reduce((m, p) => Math.min(m, parseHiveTime(p.created)), now);
+  const spanDays = capped ? Math.max((now - oldest) / 86400000, 1 / 24) : windowDays;
+  const perDay = inWin.length / spanDays;
+  const hint: TagHint = opts.trending ? 'trending' : perDay >= 10 ? 'busy' : perDay < 1 ? 'quiet' : 'steady';
+  return {
+    tag, count: inWin.length, capped, spanDays, perDay,
+    medianPayout: inWin.length ? median(inWin.map(postPayout)) : NaN,
+    hint,
+  };
+};
+
+/**
+ * The community the post is going to: an explicit `hive-NNNNN` tag (that is how every
+ * frontend encodes a community in the tag list), else one in the page URL (Ecency's
+ * `?com=`, PeakD's `/c/hive-NNNNN`), else the first tag.
+ */
+export const pickCommunity = (tags: string[], url = ''): { tag: string; isCommunity: boolean } | null => {
+  const t = tags.find(x => /^hive-\d{3,}$/.test(x));
+  if (t) return { tag: t, isCommunity: true };
+  const m = url.match(/\bhive-\d{3,}\b/);
+  if (m) return { tag: m[0], isCommunity: true };
+  return tags[0] ? { tag: tags[0], isCommunity: false } : null;
+};
+
+/** `/@alice/...` in an editor path (Ecency edit, PeakD /e/@alice) names the author. */
+export const authorFromPath = (path: string): string | null => {
+  const m = path.match(/\/@([a-z0-9][a-z0-9.-]{1,15})(?:\/|$)/i);
+  return m ? m[1].toLowerCase() : null;
+};
+
+/**
+ * Walk a newest-first feed (bridge.get_ranked_posts caps a page at 20) until a page comes
+ * back short, a non-pinned post is older than `stopBefore`, or `maxPages` is reached.
+ * Null only when the FIRST page fails; a later failure keeps what was already read.
+ * `more` is true when it stopped at the page cap with a full last page, i.e. there may
+ * be more posts inside the window than were read.
+ */
+export const fetchPaged = async (
+  fetchPage: (start?: { author: string; permlink: string }) => Promise<InsightPost[] | null>,
+  opts: { pageSize: number; maxPages: number; stopBefore?: number },
+): Promise<{ posts: InsightPost[]; more: boolean } | null> => {
+  const posts: InsightPost[] = [];
+  const seen = new Set<string>();
+  let start: { author: string; permlink: string } | undefined;
+  for (let page = 0; page < opts.maxPages; page++) {
+    const got = await fetchPage(start).catch(() => null);
+    if (!Array.isArray(got)) return page === 0 ? null : { posts, more: false };
+    for (const p of got) {
+      const k = `${p.author}/${p.permlink}`;
+      if (!seen.has(k)) { seen.add(k); posts.push(p); }
+    }
+    const last = got[got.length - 1];
+    if (got.length < opts.pageSize || !last?.author || !last?.permlink) return { posts, more: false };
+    if (opts.stopBefore !== undefined
+      && got.some(p => !p.stats?.is_pinned && parseHiveTime(p.created) < opts.stopBefore!)) return { posts, more: false };
+    start = { author: last.author, permlink: last.permlink };
+  }
+  return { posts, more: true };
+};
+
+/**
+ * Which posts to time votes on. A post under a day old is still collecting its votes, so
+ * timing it alone skews the curve toward whatever hour it is now (measured on LeoFinance:
+ * the 20 newest posts were all under 12 hours old and put 30% of the day's vote value at
+ * 01:00 UTC). So: settled posts (at least `minAgeHours` old) first, newest of them first,
+ * topped up with younger ones only when there are not enough. Pinned posts are skipped.
+ */
+export const pickTimingSample = (posts: InsightPost[], now: number, n = 20, minAgeHours = 24): InsightPost[] => {
+  const roots = posts.filter(p => (p.depth ?? 0) === 0 && !p.stats?.is_pinned && p.author && p.permlink
+    && Number.isFinite(parseHiveTime(p.created)));
+  const byNewest = [...roots].sort((a, b) => parseHiveTime(b.created) - parseHiveTime(a.created));
+  const cut = now - minAgeHours * 3600000;
+  const settled = byNewest.filter(p => parseHiveTime(p.created) <= cut);
+  const fresh = byNewest.filter(p => parseHiveTime(p.created) > cut);
+  return [...settled, ...fresh.slice().reverse()].slice(0, n);
+};
+
+/** Run `fn` over `items` with at most `limit` in flight; results keep input order. */
+export const mapLimit = async <T, R>(items: T[], limit: number, fn: (x: T, i: number) => Promise<R>): Promise<R[]> => {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) { const i = next++; out[i] = await fn(items[i], i); }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
+  return out;
+};
+
+export type Loadable<T> = { state: 'loading' } | { state: 'ok'; value: T; at: number } | { state: 'error'; at: number };
+
+/**
+ * In-memory TTL cache of async loads. `get` returns the current state and starts a load
+ * when there is none (or it has expired); `onSettle` fires when a load finishes so the
+ * panel can re-render. A failure is cached too, for a shorter time, so a dead node is not
+ * hammered on every keystroke-driven re-render.
+ */
+export const createLoadCache = <T>(opts: { ttlMs?: number; errorTtlMs?: number; now?: () => number } = {}) => {
+  const ttl = opts.ttlMs ?? CACHE_TTL_MS, errTtl = opts.errorTtlMs ?? 60000;
+  const now = opts.now ?? (() => Date.now());
+  const map = new Map<string, Loadable<T>>();
+  return {
+    peek: (key: string): Loadable<T> | undefined => map.get(key),
+    get(key: string, load: () => Promise<T | null>, onSettle?: () => void): Loadable<T> {
+      const cur = map.get(key);
+      if (cur && (cur.state === 'loading'
+        || (cur.state === 'ok' && now() - cur.at < ttl)
+        || (cur.state === 'error' && now() - cur.at < errTtl))) return cur;
+      const pending: Loadable<T> = { state: 'loading' };
+      map.set(key, pending);
+      load().then(
+        v => { map.set(key, v === null || v === undefined ? { state: 'error', at: now() } : { state: 'ok', value: v, at: now() }); },
+        () => { map.set(key, { state: 'error', at: now() }); },
+      ).finally(() => onSettle?.());
+      return pending;
+    },
+  };
+};

@@ -6,7 +6,7 @@ import { broadcastKeychainOp, SCAM_SHIELD_BLOCKED } from '../utils/keychainHelpe
 import {
   Supporter, SupporterReport, WindowDays, TtlCache, SUPPORTER_CACHE_TTL_MS, VOTE_WEIGHT_PRESETS,
   loadSupporterReport, supporterCacheKey, coveredDays, checkVoteBack, buildVoteOp, buildShareText,
-  runPool, VOTE_BACK_BLOCK_TEXT, type VoteBackBlock,
+  runPool, VOTE_BACK_BLOCK_TEXT, precheckKey, precheckTodo, precheckTtl, blockedLabel, type Precheck,
 } from '../utils/supporters';
 
 interface SupportersPanelProps {
@@ -51,10 +51,10 @@ const inFlight = new Set<string>();
 // would be lost (paid out, payout declined, already voted, no post) is disabled before the
 // tap. Advisory only: the click-time checkVoteBack + hasVoted stays the authority.
 // Keyed voter|supporter, so a result can never be shown for the wrong account after a
-// switch; the post's state does not depend on the 30/90 window.
-type Precheck = { state: 'open' } | { state: 'blocked'; reason: VoteBackBlock };
+// switch; the post's state does not depend on the 30/90 window. Open rows keep 10 minutes,
+// blocked rows 2 (precheckTtl). Only RESULTS are shared across mounts; what is pending is
+// per mount (see precheckTodo).
 const precheckCache = new TtlCache<Precheck>(SUPPORTER_CACHE_TTL_MS);
-const precheckPending = new Set<string>();
 const PRECHECK_CONCURRENCY = 4;
 
 export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, settings }) => {
@@ -69,6 +69,10 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
   const [votes, setVotes] = useState<Record<string, VoteState>>({});
   // Bumped whenever a pre-check settles; the results themselves live in precheckCache.
   const [, setPrecheckTick] = useState(0);
+  // Pre-checks this mount started and has not seen finish. Per mount, not module scope:
+  // App unmounts the Pulse view on a tab switch, and a module-level set left the new mount
+  // waiting on checks whose completion could only re-render the old one -- spinners for good.
+  const precheckPending = useRef(new Set<string>());
   // Pre-checks that failed (RPC error) this mount: the button stays enabled, no retry loop.
   const precheckFailed = useRef(new Set<string>());
 
@@ -116,8 +120,15 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
     load(windowDays);
   }, [load, windowDays]);
 
+  // Refresh re-reads everything: the report and every row's pre-check.
+  const refresh = () => {
+    precheckCache.clear();
+    precheckFailed.current.clear();
+    load(windowDays, true);
+  };
+
   const recordPrecheck = (forUser: string, who: string, p: Precheck) => {
-    precheckCache.set(`${forUser}|${who}`, p);
+    precheckCache.set(precheckKey(forUser, who), p, Date.now(), precheckTtl(p));
     if (userRef.current === forUser) setPrecheckTick(t => t + 1);
   };
 
@@ -197,23 +208,22 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
   // at most PRECHECK_CONCURRENCY at a time, cached per voter|supporter for ten minutes.
   useEffect(() => {
     const forUser = username;
-    const todo = visibleAccounts.filter(a => {
-      const k = `${forUser}|${a}`;
-      return !precheckCache.get(k) && !precheckPending.has(k) && !precheckFailed.current.has(k);
-    });
+    const pending = precheckPending.current;
+    const todo = precheckTodo(visibleAccounts, forUser, precheckCache, pending, precheckFailed.current);
     if (todo.length === 0) return;
-    for (const a of todo) precheckPending.add(`${forUser}|${a}`);
+    for (const a of todo) pending.add(precheckKey(forUser, a));
     setPrecheckTick(t => t + 1);
     runPool(todo, PRECHECK_CONCURRENCY, async who => {
-      const k = `${forUser}|${who}`;
+      const k = precheckKey(forUser, who);
       try {
         const post = await fetchLatestPost(who, forUser, settingsRef.current);
         const check = checkVoteBack(post, forUser, Date.now());
-        precheckCache.set(k, 'reason' in check ? { state: 'blocked', reason: check.reason } : { state: 'open' });
+        const p: Precheck = 'reason' in check ? { state: 'blocked', reason: check.reason } : { state: 'open' };
+        precheckCache.set(k, p, Date.now(), precheckTtl(p));
       } catch {
         precheckFailed.current.add(k);
       } finally {
-        precheckPending.delete(k);
+        pending.delete(k);
         if (userRef.current === forUser) setPrecheckTick(t => t + 1);
       }
     });
@@ -246,18 +256,22 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
             </div>
           </div>
           {(() => {
-            const k = `${username}|${s.account}`;
-            const checking = precheckPending.has(k);
+            const k = precheckKey(username, s.account);
+            const checking = precheckPending.current.has(k);
             const pre = precheckCache.get(k);
+            const label = blockedLabel(pre);
             // A finished or in-progress vote on this row outranks the pre-check.
-            if (pre?.state === 'blocked' && v?.state !== 'working' && v?.state !== 'done') {
+            if (pre?.state === 'blocked' && label && v?.state !== 'working' && v?.state !== 'done') {
               return (
                 <button
                   disabled
                   title={VOTE_BACK_BLOCK_TEXT[pre.reason]}
-                  className="shrink-0 flex items-center gap-1 px-2 py-1 text-[10px] font-semibold rounded-md border border-slate-200 bg-slate-50 text-slate-400 cursor-default"
+                  className={`shrink-0 flex items-center gap-1 px-2 py-1 text-[10px] font-semibold rounded-md border cursor-default ${
+                    label === 'Voted' ? 'border-emerald-200 bg-emerald-50 text-emerald-600' : 'border-slate-200 bg-slate-50 text-slate-400'
+                  }`}
                 >
-                  No open post
+                  {label === 'Voted' && <Check size={11} />}
+                  {label}
                 </button>
               );
             }
@@ -316,7 +330,7 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
               ))}
             </div>
             <button
-              onClick={() => load(windowDays, true)}
+              onClick={refresh}
               disabled={loading}
               className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition-colors disabled:opacity-40"
               title="Refresh"
@@ -374,7 +388,7 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
             <span className="text-xs text-red-400">Couldn't load your supporters</span>
             <span className="text-[10px] text-slate-400 break-all">{error}</span>
             <button
-              onClick={() => load(windowDays, true)}
+              onClick={refresh}
               className="mt-1 px-3 py-1.5 text-xs font-medium text-slate-500 hover:text-blue-600 hover:bg-slate-50 rounded-lg border border-slate-200 transition-all"
             >
               Try again

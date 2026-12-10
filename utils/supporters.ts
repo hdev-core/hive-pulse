@@ -327,18 +327,20 @@ export const coveredDays = (c: WindowCoverage, nowMs: number): number =>
 // ── cache ────────────────────────────────────────────────────────────────────
 
 export class TtlCache<T> {
-  private store = new Map<string, { at: number; value: T }>();
+  private store = new Map<string, { expires: number; value: T }>();
   constructor(private ttlMs: number) {}
   get(key: string, nowMs = Date.now()): T | undefined {
     const hit = this.store.get(key);
     if (!hit) return undefined;
-    if (nowMs - hit.at >= this.ttlMs) { this.store.delete(key); return undefined; }
+    if (nowMs >= hit.expires) { this.store.delete(key); return undefined; }
     return hit.value;
   }
-  set(key: string, value: T, nowMs = Date.now()): void {
-    this.store.set(key, { at: nowMs, value });
+  /** `ttlMs` overrides the cache's default for this one entry. */
+  set(key: string, value: T, nowMs = Date.now(), ttlMs = this.ttlMs): void {
+    this.store.set(key, { expires: nowMs + ttlMs, value });
   }
   delete(key: string): void { this.store.delete(key); }
+  clear(): void { this.store.clear(); }
 }
 
 export const supporterCacheKey = (user: string, windowDays: WindowDays): string => `${lc(user)}|${windowDays}`;
@@ -434,3 +436,42 @@ export async function runPool<T>(items: T[], limit: number, fn: (item: T) => Pro
   };
   await Promise.all(Array.from({ length: Math.min(Math.max(1, limit), items.length) }, worker));
 }
+
+// ── vote-back pre-check ──────────────────────────────────────────────────────
+
+/** Result of the up-front check on a supporter's latest post. */
+export type Precheck = { state: 'open' } | { state: 'blocked'; reason: VoteBackBlock };
+
+/**
+ * A blocked row can open up soon (they publish, or an already-voted check was a stale
+ * read), so it is re-checked after two minutes; an open row keeps the ten-minute TTL.
+ */
+export const PRECHECK_BLOCKED_TTL_MS = 2 * 60_000;
+export const precheckTtl = (p: Precheck): number =>
+  p.state === 'blocked' ? PRECHECK_BLOCKED_TTL_MS : SUPPORTER_CACHE_TTL_MS;
+
+export const precheckKey = (user: string, supporter: string): string => `${lc(user)}|${lc(supporter)}`;
+
+/**
+ * Which visible rows still need a pre-check. `pending` and `failed` belong to ONE mounted
+ * panel: a check started by a panel that has since unmounted is not "pending" here, because
+ * its completion cannot re-render this one, and treating it as pending left the row a
+ * disabled spinner for good. Re-requesting it costs one cheap read.
+ */
+export function precheckTodo(
+  visible: string[],
+  user: string,
+  cache: Pick<TtlCache<Precheck>, 'get'>,
+  pending: ReadonlySet<string>,
+  failed: ReadonlySet<string>,
+): string[] {
+  return visible.filter(a => {
+    const k = precheckKey(user, a);
+    return !cache.get(k) && !pending.has(k) && !failed.has(k);
+  });
+}
+
+export type VoteButtonLabel = 'Voted' | 'No open post' | null;
+/** Label for a pre-check-blocked row; null when the normal Vote back button applies. */
+export const blockedLabel = (p: Precheck | undefined): VoteButtonLabel =>
+  p?.state !== 'blocked' ? null : p.reason === 'already-voted' ? 'Voted' : 'No open post';

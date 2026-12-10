@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   parseVoteOps, rshareRate, latestVotes, aggregateSupporters, collectWindow, loadSupporterReport,
   checkVoteBack, buildVoteOp, buildShareText, TtlCache, supporterCacheKey, coveredDays, hiveTimeToMs,
-  runPool, VOTE_BACK_BLOCK_TEXT,
+  runPool, VOTE_BACK_BLOCK_TEXT, precheckTodo, precheckKey, precheckTtl, blockedLabel, PRECHECK_BLOCKED_TTL_MS, type Precheck,
   SUPPORTER_FILTER_LOW, SUPPORTER_FILTER_HIGH, DAY_MS, type VoteEvent,
 } from './supporters';
 
@@ -331,5 +331,60 @@ describe('runPool', () => {
   });
   it('is a no-op on an empty list', async () => {
     await expect(runPool([], 4, async () => {})).resolves.toBeUndefined();
+  });
+});
+
+describe('TtlCache per-entry TTL', () => {
+  it('lets one entry expire sooner than the default, and clear() empties it', () => {
+    const c = new TtlCache<string>(600_000);
+    c.set('open', 'o', 0);
+    c.set('blocked', 'b', 0, 120_000);
+    expect(c.get('blocked', 119_999)).toBe('b');
+    expect(c.get('blocked', 120_000)).toBeUndefined();
+    expect(c.get('open', 120_000)).toBe('o');
+    c.clear();
+    expect(c.get('open', 1)).toBeUndefined();
+  });
+});
+
+describe('vote-back pre-check', () => {
+  const open: Precheck = { state: 'open' };
+  const paid: Precheck = { state: 'blocked', reason: 'paid-out' };
+
+  it('keeps blocked results for 2 minutes and open ones for 10', () => {
+    expect(precheckTtl(paid)).toBe(PRECHECK_BLOCKED_TTL_MS);
+    expect(PRECHECK_BLOCKED_TTL_MS).toBe(120_000);
+    expect(precheckTtl(open)).toBe(600_000);
+  });
+
+  it('labels already-voted rows "Voted" and other blocked rows "No open post"', () => {
+    expect(blockedLabel({ state: 'blocked', reason: 'already-voted' })).toBe('Voted');
+    for (const reason of ['paid-out', 'declined', 'no-post'] as const) {
+      expect(blockedLabel({ state: 'blocked', reason })).toBe('No open post');
+    }
+    expect(blockedLabel(open)).toBeNull();
+    expect(blockedLabel(undefined)).toBeNull();
+  });
+
+  it('re-requests a row another (unmounted) panel left pending, never waits on it', () => {
+    const cache = new TtlCache<Precheck>(600_000);
+    cache.set(precheckKey('me', 'cached'), open);
+    // The old mount's pending set is gone with it; this mount starts with an empty one.
+    const oldMountPending = new Set([precheckKey('me', 'inflight')]);
+    const thisMountPending = new Set<string>();
+    const visible = ['cached', 'inflight', 'fresh', 'broken'];
+    const failed = new Set([precheckKey('me', 'broken')]);
+    expect(oldMountPending.size).toBe(1);
+    expect(precheckTodo(visible, 'me', cache, thisMountPending, failed)).toEqual(['inflight', 'fresh']);
+    // ...and does not start a duplicate within the same mount.
+    thisMountPending.add(precheckKey('me', 'inflight'));
+    expect(precheckTodo(visible, 'me', cache, thisMountPending, failed)).toEqual(['fresh']);
+  });
+
+  it('keys results by voter, so an account switch never reuses them', () => {
+    const cache = new TtlCache<Precheck>(600_000);
+    cache.set(precheckKey('alice', 'bob'), paid);
+    expect(precheckTodo(['bob'], 'carol', cache, new Set(), new Set())).toEqual(['bob']);
+    expect(precheckTodo(['bob'], 'Alice', cache, new Set(), new Set())).toEqual([]);
   });
 });

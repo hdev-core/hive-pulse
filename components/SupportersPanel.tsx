@@ -6,6 +6,7 @@ import { broadcastKeychainOp, SCAM_SHIELD_BLOCKED } from '../utils/keychainHelpe
 import {
   Supporter, SupporterReport, WindowDays, TtlCache, SUPPORTER_CACHE_TTL_MS, VOTE_WEIGHT_PRESETS,
   loadSupporterReport, supporterCacheKey, coveredDays, checkVoteBack, buildVoteOp, buildShareText,
+  runPool, VOTE_BACK_BLOCK_TEXT, type VoteBackBlock,
 } from '../utils/supporters';
 
 interface SupportersPanelProps {
@@ -46,6 +47,16 @@ const friendlyKeychainError = (msg?: string): string => {
 // an account switch, and switching away and back mid-prompt must not allow a second broadcast.
 const inFlight = new Set<string>();
 
+// Up-front "is there anything to vote on" result per voter|supporter, so a row whose vote
+// would be lost (paid out, payout declined, already voted, no post) is disabled before the
+// tap. Advisory only: the click-time checkVoteBack + hasVoted stays the authority.
+// Keyed voter|supporter, so a result can never be shown for the wrong account after a
+// switch; the post's state does not depend on the 30/90 window.
+type Precheck = { state: 'open' } | { state: 'blocked'; reason: VoteBackBlock };
+const precheckCache = new TtlCache<Precheck>(SUPPORTER_CACHE_TTL_MS);
+const precheckPending = new Set<string>();
+const PRECHECK_CONCURRENCY = 4;
+
 export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, settings }) => {
   const [windowDays, setWindowDays] = useState<WindowDays>(30);
   const [report, setReport] = useState<SupporterReport | null>(() => reportCache.get(supporterCacheKey(username, 30)) ?? null);
@@ -56,6 +67,10 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
   const [showAll, setShowAll] = useState(false);
   const [copied, setCopied] = useState(false);
   const [votes, setVotes] = useState<Record<string, VoteState>>({});
+  // Bumped whenever a pre-check settles; the results themselves live in precheckCache.
+  const [, setPrecheckTick] = useState(0);
+  // Pre-checks that failed (RPC error) this mount: the button stays enabled, no retry loop.
+  const precheckFailed = useRef(new Set<string>());
 
   // Every async result checks it is still for the account and window on screen before it
   // writes state: an account switch or a 30/90 flip mid-load must not paint stale rows.
@@ -101,10 +116,18 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
     load(windowDays);
   }, [load, windowDays]);
 
+  const recordPrecheck = (forUser: string, who: string, p: Precheck) => {
+    precheckCache.set(`${forUser}|${who}`, p);
+    if (userRef.current === forUser) setPrecheckTick(t => t + 1);
+  };
+
   const handleVoteBack = async (s: Supporter) => {
-    const who = `${username}|${s.account}`;
-    if (inFlight.has(who)) return;
-    inFlight.add(who);
+    // `who` is the supporter's account: it is what fetchLatestPost reads and what the row
+    // state is keyed by. The in-flight key adds the voter so it survives an account switch.
+    const who = s.account;
+    const flightKey = `${username}|${who}`;
+    if (inFlight.has(flightKey)) return;
+    inFlight.add(flightKey);
     const forUser = username;
     const setRow = (v: VoteState) => {
       if (userRef.current !== forUser) return;
@@ -120,12 +143,8 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
         check = { ok: false, reason: 'already-voted' };
       }
       if ('reason' in check) {
-        setRow({
-          state: 'skip',
-          msg: check.reason === 'already-voted' ? 'You already voted their latest post.'
-             : check.reason === 'paid-out' ? 'Their latest post has already paid out.'
-             : 'They have no posts yet.',
-        });
+        setRow({ state: 'skip', msg: `${VOTE_BACK_BLOCK_TEXT[check.reason]}.` });
+        recordPrecheck(forUser, who, { state: 'blocked', reason: check.reason });
         return;
       }
       setRow({ state: 'working', msg: 'Confirm in Keychain…' });
@@ -136,13 +155,14 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
       const r = await broadcastKeychainOp(forUser, [op], 'Posting');
       if (!r.success) { setRow({ state: 'error', msg: friendlyKeychainError(r.error) }); return; }
       setRow({ state: 'done', msg: `Voted ${weight}% on “${(check.title || check.permlink).slice(0, 40)}”` });
+      recordPrecheck(forUser, who, { state: 'blocked', reason: 'already-voted' });
       if (userRef.current !== forUser) return;
       const bump = (x: Supporter) => x.account === who ? { ...x, votedBack: x.votedBack + 1 } : x;
       setReport(prev => prev && { ...prev, supporters: prev.supporters.map(bump), goneQuiet: prev.goneQuiet.map(bump) });
     } catch (e: any) {
       setRow({ state: 'error', msg: friendlyKeychainError(e?.message) });
     } finally {
-      inFlight.delete(who);
+      inFlight.delete(flightKey);
     }
   };
 
@@ -166,6 +186,39 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
   const shown = showAll ? sorted.slice(0, 50) : sorted.slice(0, SHOWN_DEFAULT);
   const partialDays = report?.coverage.capped ? coveredDays(report.coverage, report.loadedAt) : null;
   const priced = (report?.hbdPerRshare ?? 0) > 0;
+
+  // Rows with a Vote back button on screen: the shown supporters plus the gone-quiet card.
+  const visibleAccounts = report
+    ? [...new Set([...shown, ...report.goneQuiet.slice(0, 10)].map(s => s.account))]
+    : [];
+  const visibleKey = visibleAccounts.join(',');
+
+  // Lazily pre-check each visible row's latest post: one bridge.get_account_posts per row,
+  // at most PRECHECK_CONCURRENCY at a time, cached per voter|supporter for ten minutes.
+  useEffect(() => {
+    const forUser = username;
+    const todo = visibleAccounts.filter(a => {
+      const k = `${forUser}|${a}`;
+      return !precheckCache.get(k) && !precheckPending.has(k) && !precheckFailed.current.has(k);
+    });
+    if (todo.length === 0) return;
+    for (const a of todo) precheckPending.add(`${forUser}|${a}`);
+    setPrecheckTick(t => t + 1);
+    runPool(todo, PRECHECK_CONCURRENCY, async who => {
+      const k = `${forUser}|${who}`;
+      try {
+        const post = await fetchLatestPost(who, forUser, settingsRef.current);
+        const check = checkVoteBack(post, forUser, Date.now());
+        precheckCache.set(k, 'reason' in check ? { state: 'blocked', reason: check.reason } : { state: 'open' });
+      } catch {
+        precheckFailed.current.add(k);
+      } finally {
+        precheckPending.delete(k);
+        if (userRef.current === forUser) setPrecheckTick(t => t + 1);
+      }
+    });
+    // visibleKey stands in for visibleAccounts, which is a fresh array every render.
+  }, [username, visibleKey]);
 
   const renderRow = (s: Supporter, quiet = false) => {
     const v = votes[s.account];
@@ -192,20 +245,39 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
                 : <span className="text-slate-400">You haven't voted them yet</span>)}
             </div>
           </div>
-          <button
-            onClick={() => handleVoteBack(s)}
-            disabled={v?.state === 'working' || v?.state === 'done'}
-            title={`Upvote @${s.account}'s latest post at ${weight}%`}
-            className={`shrink-0 flex items-center gap-1 px-2 py-1 text-[10px] font-semibold rounded-md border transition-colors disabled:cursor-default ${
-              v?.state === 'done'
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-600'
-                : 'border-slate-200 text-slate-600 hover:text-blue-600 hover:border-blue-200 hover:bg-blue-50 disabled:opacity-60'
-            }`}
-          >
-            {v?.state === 'working' ? <Loader size={11} className="animate-spin" />
-              : v?.state === 'done' ? <Check size={11} /> : <ThumbsUp size={11} />}
-            {v?.state === 'done' ? 'Voted' : `Vote back ${weight}%`}
-          </button>
+          {(() => {
+            const k = `${username}|${s.account}`;
+            const checking = precheckPending.has(k);
+            const pre = precheckCache.get(k);
+            // A finished or in-progress vote on this row outranks the pre-check.
+            if (pre?.state === 'blocked' && v?.state !== 'working' && v?.state !== 'done') {
+              return (
+                <button
+                  disabled
+                  title={VOTE_BACK_BLOCK_TEXT[pre.reason]}
+                  className="shrink-0 flex items-center gap-1 px-2 py-1 text-[10px] font-semibold rounded-md border border-slate-200 bg-slate-50 text-slate-400 cursor-default"
+                >
+                  No open post
+                </button>
+              );
+            }
+            return (
+              <button
+                onClick={() => handleVoteBack(s)}
+                disabled={checking || v?.state === 'working' || v?.state === 'done'}
+                title={checking ? 'Checking their latest post…' : `Upvote @${s.account}'s latest post at ${weight}%`}
+                className={`shrink-0 flex items-center gap-1 px-2 py-1 text-[10px] font-semibold rounded-md border transition-colors disabled:cursor-default ${
+                  v?.state === 'done'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-600'
+                    : 'border-slate-200 text-slate-600 hover:text-blue-600 hover:border-blue-200 hover:bg-blue-50 disabled:opacity-60 disabled:hover:text-slate-600 disabled:hover:border-slate-200 disabled:hover:bg-transparent'
+                }`}
+              >
+                {v?.state === 'working' || (checking && !v) ? <Loader size={11} className="animate-spin" />
+                  : v?.state === 'done' ? <Check size={11} /> : <ThumbsUp size={11} />}
+                {v?.state === 'done' ? 'Voted' : `Vote back ${weight}%`}
+              </button>
+            );
+          })()}
         </div>
         {v && (
           <div className={`mt-1 pl-9 text-[10px] ${

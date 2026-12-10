@@ -353,12 +353,24 @@ export interface LatestPost {
   /** When the post pays out; votes are refused after this. */
   payout_at?: string;
   is_paidout?: boolean;
+  /** e.g. "0.000 HBD" when the author declined payout; bridge exposes it on every post. */
+  max_accepted_payout?: string;
   active_votes?: { voter: string; rshares?: number | string }[];
 }
 
 export type VoteBackCheck =
   | { ok: true; author: string; permlink: string; title?: string }
-  | { ok: false; reason: 'no-post' | 'paid-out' | 'already-voted' };
+  | { ok: false; reason: VoteBackBlock };
+
+export type VoteBackBlock = 'no-post' | 'paid-out' | 'declined' | 'already-voted';
+
+/** Why a supporter's row has no vote to give. Tooltip and click-time message alike. */
+export const VOTE_BACK_BLOCK_TEXT: Record<VoteBackBlock, string> = {
+  'paid-out': 'Their latest post has already paid out',
+  'declined': 'Payout declined on their latest post',
+  'already-voted': 'You already voted their latest post',
+  'no-post': 'No posts yet',
+};
 
 /**
  * Decide whether the supporter's latest post can take a vote from `user`.
@@ -366,6 +378,9 @@ export type VoteBackCheck =
  * Payout uses the post's own `payout_at`, falling back to created + 7 days. There is no
  * 12-hour upvote lockout to allow for: measured on chain (Dec 2026), non-dust upvotes
  * landed 11.0 h, 11.2 h and 4.3 h before payout on @hdev's posts.
+ *
+ * A post whose author declined payout (max_accepted_payout 0) is refused too: a vote
+ * there earns the supporter nothing, so it would be a lost vote.
  *
  * Any entry for the user in active_votes means already voted, including a dust vote
  * recorded at rshares 0. Bridge caps active_votes, so the caller confirms with
@@ -377,6 +392,9 @@ export function checkVoteBack(post: LatestPost | null | undefined, user: string,
     : post.created ? hiveTimeToMs(post.created) + PAYOUT_WINDOW_MS : NaN;
   if (post.is_paidout || !Number.isFinite(payoutAt) || nowMs >= payoutAt) {
     return { ok: false, reason: 'paid-out' };
+  }
+  if (post.max_accepted_payout !== undefined && !(parseFloat(post.max_accepted_payout) > 0)) {
+    return { ok: false, reason: 'declined' };
   }
   const me = lc(user);
   if ((post.active_votes ?? []).some(v => lc(v.voter) === me)) {
@@ -400,4 +418,19 @@ export function buildShareText(supporters: Pick<Supporter, 'account'>[], windowD
   const period = windowDays === 30 ? 'this month' : 'these last 3 months';
   if (names.length === 0) return '';
   return `My top supporters on Hive ${period}: ${names.join(', ')}, via HivePulse`;
+}
+
+/**
+ * Run `fn` over `items` with at most `limit` in flight. Failures are the caller's to catch
+ * inside `fn`; one rejected item does not stop the others.
+ */
+export async function runPool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const item = items[next++];
+      try { await fn(item); } catch { /* per-item failure is handled by fn */ }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, limit), items.length) }, worker));
 }

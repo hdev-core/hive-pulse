@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   parseVoteOps, rshareRate, latestVotes, aggregateSupporters, collectWindow, loadSupporterReport,
   checkVoteBack, buildVoteOp, buildShareText, TtlCache, supporterCacheKey, coveredDays, hiveTimeToMs,
+  runPool, VOTE_BACK_BLOCK_TEXT,
   SUPPORTER_FILTER_LOW, SUPPORTER_FILTER_HIGH, DAY_MS, type VoteEvent,
 } from './supporters';
 
@@ -269,6 +270,32 @@ describe('vote back', () => {
   it('treats a dust entry (rshares 0) in active_votes as already voted', () => {
     expect(checkVoteBack(post({ active_votes: [{ voter: 'me', rshares: 0 }] }), 'me', NOW)).toEqual({ ok: false, reason: 'already-voted' });
   });
+  describe('lost votes are refused', () => {
+    // Shape from bridge.get_account_posts: max_accepted_payout is on every post.
+    it('open: an unvoted post before payout with payout accepted', () => {
+      expect(checkVoteBack(post({ max_accepted_payout: '1000000.000 HBD', payout_at: iso(NOW + DAY_MS) }), 'me', NOW).ok).toBe(true);
+    });
+    it('declined: max_accepted_payout "0.000 HBD" (live: @doscuervos, Dec 2026)', () => {
+      expect(checkVoteBack(post({ max_accepted_payout: '0.000 HBD', payout_at: iso(NOW + DAY_MS) }), 'me', NOW))
+        .toEqual({ ok: false, reason: 'declined' });
+    });
+    it('declined: a zero or unparsable max_accepted_payout in any spelling', () => {
+      for (const m of ['0 HBD', '0.000 SBD', '', 'garbage']) {
+        expect(checkVoteBack(post({ max_accepted_payout: m }), 'me', NOW)).toEqual({ ok: false, reason: 'declined' });
+      }
+    });
+    it('paid out wins over declined, and declined over already-voted', () => {
+      expect(checkVoteBack(post({ max_accepted_payout: '0.000 HBD', payout_at: iso(NOW - 1) }), 'me', NOW))
+        .toEqual({ ok: false, reason: 'paid-out' });
+      expect(checkVoteBack(post({ max_accepted_payout: '0.000 HBD', active_votes: [{ voter: 'me' }] }), 'me', NOW))
+        .toEqual({ ok: false, reason: 'declined' });
+    });
+    it('has user-facing text for every reason', () => {
+      expect(Object.keys(VOTE_BACK_BLOCK_TEXT).sort()).toEqual(['already-voted', 'declined', 'no-post', 'paid-out']);
+      expect(VOTE_BACK_BLOCK_TEXT['paid-out']).toBe('Their latest post has already paid out');
+    });
+  });
+
   it('handles a supporter with no posts', () => {
     expect(checkVoteBack(null, 'me', NOW)).toEqual({ ok: false, reason: 'no-post' });
   });
@@ -285,5 +312,24 @@ describe('buildShareText', () => {
     expect(buildShareText(s, 30)).toBe('My top supporters on Hive this month: @a, @b, @c, @d, @e, via HivePulse');
     expect(buildShareText(s.slice(0, 2), 90)).toBe('My top supporters on Hive these last 3 months: @a, @b, via HivePulse');
     expect(buildShareText([], 30)).toBe('');
+  });
+});
+
+describe('runPool', () => {
+  it('runs every item with at most `limit` in flight, despite failures', async () => {
+    let active = 0, peak = 0;
+    const done: number[] = [];
+    await runPool([1, 2, 3, 4, 5, 6, 7, 8, 9], 4, async n => {
+      active++; peak = Math.max(peak, active);
+      await new Promise(r => setTimeout(r, 5));
+      active--;
+      if (n === 3) throw new Error('rpc down');
+      done.push(n);
+    });
+    expect(peak).toBe(4);
+    expect(done.sort()).toEqual([1, 2, 4, 5, 6, 7, 8, 9]);
+  });
+  it('is a no-op on an empty list', async () => {
+    await expect(runPool([], 4, async () => {})).resolves.toBeUndefined();
   });
 });

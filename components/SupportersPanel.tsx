@@ -5,7 +5,7 @@ import { fetchSupporterHistoryPage, fetchVoteValueRate, fetchRecentPosts, hasVot
 import { broadcastKeychainOp, SCAM_SHIELD_BLOCKED } from '../utils/keychainHelpers';
 import {
   Supporter, SupporterReport, WindowDays, TtlCache, SUPPORTER_CACHE_TTL_MS, VOTE_WEIGHT_PRESETS,
-  loadSupporterReport, supporterCacheKey, coveredDays, voteBackCandidates, VOTE_BACK_LOOKBACK, buildVoteOp, buildShareText,
+  loadSupporterReport, supporterCacheKey, coveredDays, voteBackCandidates, firstUnvoted, VOTE_BACK_LOOKBACK, PRECHECK_BLOCKED_TTL_MS, buildVoteOp, buildShareText,
   runPool, VOTE_BACK_BLOCK_TEXT, precheckKey, precheckTodo, precheckTtl, blockedLabel, type Precheck,
 } from '../utils/supporters';
 
@@ -151,10 +151,7 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
       const { candidates, reason } = voteBackCandidates(posts, forUser, Date.now());
       // bridge caps active_votes, so confirm each candidate against consensus state, newest
       // first, and take the first one the user has not voted.
-      let check: (typeof candidates)[number] | null = null;
-      for (const c of candidates) {
-        if (!(await hasVoted(c.author, c.permlink, forUser, nodes))) { check = c; break; }
-      }
+      const check = await firstUnvoted(candidates, (a, p) => hasVoted(a, p, forUser, nodes));
       if (!check) {
         const why = candidates.length ? 'already-voted' : reason;
         setRow({ state: 'skip', msg: `${VOTE_BACK_BLOCK_TEXT[why]}.` });
@@ -169,9 +166,9 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
       const r = await broadcastKeychainOp(forUser, [op], 'Posting');
       if (!r.success) { setRow({ state: 'error', msg: friendlyKeychainError(r.error) }); return; }
       setRow({ state: 'done', msg: `Voted ${weight}% on “${(check.title || check.permlink).slice(0, 40)}”` });
-      // They may have other open posts, so the pre-check is not pinned to "Voted": it is
-      // dropped and re-read on the next mount. This row shows the "done" state meanwhile.
-      precheckCache.delete(precheckKey(forUser, who));
+      // They may have other open posts, so "Voted" is held only briefly: long enough that a
+      // lagging bridge read cannot offer the post just voted again, then it is re-checked.
+      precheckCache.set(precheckKey(forUser, who), { state: 'blocked', reason: 'already-voted' }, Date.now(), PRECHECK_BLOCKED_TTL_MS);
       if (userRef.current !== forUser) return;
       const bump = (x: Supporter) => x.account === who ? { ...x, votedBack: x.votedBack + 1 } : x;
       setReport(prev => prev && { ...prev, supporters: prev.supporters.map(bump), goneQuiet: prev.goneQuiet.map(bump) });

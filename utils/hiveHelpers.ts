@@ -1484,7 +1484,6 @@ export const fetchVoteValueRate = async (settings?: NodeSettings): Promise<numbe
   return rshareRate(fund?.result, median?.result);
 };
 
-/** `account`'s newest top-level post (bridge, sort 'posts'), or null when they have none. */
 /** The account's newest root posts (not reblogs), up to `limit` (bridge's maximum is 20). */
 export const fetchRecentPosts = async (
   account: string,

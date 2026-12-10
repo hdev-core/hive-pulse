@@ -368,9 +368,9 @@ export type VoteBackBlock = 'no-post' | 'paid-out' | 'declined' | 'already-voted
 
 /** Why a supporter's row has no vote to give. Tooltip and click-time message alike. */
 export const VOTE_BACK_BLOCK_TEXT: Record<VoteBackBlock, string> = {
-  'paid-out': 'No post from them in the last 7 days',
-  'declined': 'Payout declined on all their recent posts',
-  'already-voted': 'You already voted all their recent posts',
+  'paid-out': 'No post of theirs is still open for votes',
+  'declined': 'Payout declined on their open posts',
+  'already-voted': 'You already voted their open posts',
   'no-post': 'No posts yet',
 };
 
@@ -388,11 +388,18 @@ export const VOTE_BACK_BLOCK_TEXT: Record<VoteBackBlock, string> = {
  * recorded at rshares 0. Bridge caps active_votes, so the caller confirms with
  * `hasVoted` (database_api.list_votes) before broadcasting.
  */
+/**
+ * A post this close to payout is treated as paid out: the Keychain prompt can sit open for
+ * minutes, and a vote that lands after payout is lost. Only matters now that older posts
+ * (up to 7 days) are vote-back targets.
+ */
+export const VOTE_BACK_PAYOUT_MARGIN_MS = 30 * 60_000;
+
 export function checkVoteBack(post: LatestPost | null | undefined, user: string, nowMs: number): VoteBackCheck {
   if (!post?.author || !post.permlink) return { ok: false, reason: 'no-post' };
   const payoutAt = post.payout_at ? hiveTimeToMs(post.payout_at)
     : post.created ? hiveTimeToMs(post.created) + PAYOUT_WINDOW_MS : NaN;
-  if (post.is_paidout || !Number.isFinite(payoutAt) || nowMs >= payoutAt) {
+  if (post.is_paidout || !Number.isFinite(payoutAt) || nowMs >= payoutAt - VOTE_BACK_PAYOUT_MARGIN_MS) {
     return { ok: false, reason: 'paid-out' };
   }
   if (post.max_accepted_payout !== undefined && !(parseFloat(post.max_accepted_payout) > 0)) {
@@ -430,6 +437,18 @@ export function voteBackCandidates(
     : reasons.has('declined') ? 'declined'
     : 'paid-out';
   return { candidates, reason };
+}
+
+/**
+ * The first candidate (newest first) that `hasVoted` says the user has not voted, or null.
+ * `hasVoted` reads consensus state, since bridge caps active_votes; an error from it
+ * propagates, so nothing is broadcast on a failed check.
+ */
+export async function firstUnvoted<T extends { author: string; permlink: string }>(
+  candidates: T[], hasVoted: (author: string, permlink: string) => Promise<boolean>,
+): Promise<T | null> {
+  for (const c of candidates) if (!(await hasVoted(c.author, c.permlink))) return c;
+  return null;
 }
 
 export const VOTE_WEIGHT_PRESETS = [25, 50, 100] as const;

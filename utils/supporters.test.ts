@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   parseVoteOps, rshareRate, latestVotes, aggregateSupporters, collectWindow, loadSupporterReport,
-  checkVoteBack, voteBackCandidates, buildVoteOp, buildShareText, TtlCache, supporterCacheKey, coveredDays, hiveTimeToMs,
+  checkVoteBack, voteBackCandidates, firstUnvoted, buildVoteOp, buildShareText, TtlCache, supporterCacheKey, coveredDays, hiveTimeToMs,
   runPool, VOTE_BACK_BLOCK_TEXT, precheckTodo, precheckKey, precheckTtl, blockedLabel, PRECHECK_BLOCKED_TTL_MS, type Precheck,
   SUPPORTER_FILTER_LOW, SUPPORTER_FILTER_HIGH, DAY_MS, type VoteEvent,
 } from './supporters';
@@ -275,6 +275,19 @@ describe('vote back', () => {
       expect(voteBackCandidates(null, 'me', NOW).reason).toBe('no-post');
     });
   });
+  it('treats a post within 30 minutes of payout as paid out (Keychain can sit open)', () => {
+    expect(checkVoteBack(post({ payout_at: iso(NOW + 10 * 60_000) }), 'me', NOW)).toEqual({ ok: false, reason: 'paid-out' });
+    expect(checkVoteBack(post({ payout_at: iso(NOW + 31 * 60_000) }), 'me', NOW).ok).toBe(true);
+  });
+  it('firstUnvoted takes the first candidate the chain says is unvoted, else null', async () => {
+    const cs = [{ author: 'a', permlink: 'p1' }, { author: 'a', permlink: 'p2' }, { author: 'a', permlink: 'p3' }];
+    const seen: string[] = [];
+    const voted = (set: string[]) => async (_a: string, p: string) => { seen.push(p); return set.includes(p); };
+    expect(await firstUnvoted(cs, voted(['p1']))).toEqual(cs[1]);
+    expect(seen).toEqual(['p1', 'p2']); // stops at the first unvoted
+    expect(await firstUnvoted(cs, voted(['p1', 'p2', 'p3']))).toBeNull();
+    await expect(firstUnvoted(cs, async () => { throw new Error('rpc'); })).rejects.toThrow('rpc');
+  });
   it('accepts a fresh post the user has not voted', () => {
     expect(checkVoteBack(post(), 'me', NOW)).toEqual({ ok: true, author: 'alice', permlink: 'my-post', title: 'Hello' });
   });
@@ -315,7 +328,7 @@ describe('vote back', () => {
     });
     it('has user-facing text for every reason', () => {
       expect(Object.keys(VOTE_BACK_BLOCK_TEXT).sort()).toEqual(['already-voted', 'declined', 'no-post', 'paid-out']);
-      expect(VOTE_BACK_BLOCK_TEXT['paid-out']).toBe('No post from them in the last 7 days');
+      expect(VOTE_BACK_BLOCK_TEXT['paid-out']).toBe('No post of theirs is still open for votes');
     });
   });
 

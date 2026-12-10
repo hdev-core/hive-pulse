@@ -398,6 +398,10 @@ export const publishSpanHours = (posts: InsightPost[]): number => {
   return (Math.max(...ts) - Math.min(...ts)) / 3600000;
 };
 
+/** The distinct UTC hours (0-23) `posts` were published in, ascending. */
+export const publishHours = (posts: InsightPost[]): number[] =>
+  [...new Set(posts.map(p => new Date(parseHiveTime(p.created)).getUTCHours()))].sort((a, b) => a - b);
+
 /**
  * Which settled posts to time votes on, spread across the UTC hour they were PUBLISHED:
  * one per publish hour, newest first within each hour, round after round until `n`.

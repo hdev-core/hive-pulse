@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import {
   parseAsset, postPayout, parseHiveTime, percentile, median, ownRootPosts, payoutRange,
   hourBuckets, bestWindow, formatWindow, utcOffsetLabel, tagStats, pickCommunity,
-  authorFromPath, mapLimit, summarizeVotes, timingHeadline, windowsOverlap, createLoadCache, fetchPaged, pickTimingSample, publishSpanHours, isMissingTagError, MIN_SAMPLE, type InsightPost,
+  authorFromPath, mapLimit, summarizeVotes, timingHeadline, windowsOverlap, createLoadCache, fetchPaged, pickTimingSample, publishSpanHours, publishHours, isMissingTagError, MIN_SAMPLE, type InsightPost,
 } from './composeInsights';
 
 const composeSrc = readFileSync(resolve(__dirname, '../compose.ts'), 'utf8').split('\r\n').join('\n');
@@ -390,6 +390,10 @@ describe('pickTimingSample', () => {
   it('with n = 24 (what the panel times), a full day gives every publish hour', () => {
     const day = Array.from({ length: 30 }, (_, i) => p(25 + i));
     expect(new Set(pickTimingSample(day, now, 24).map(x => x.created.slice(11, 13))).size).toBe(24);
+  });
+  it('publishHours lists distinct UTC publish hours, ascending, across days', () => {
+    // now 12:00 UTC: 33h ago = 03:00, 33.5h = 02:30, 75h = 09:00, 67h = 17:00
+    expect(publishHours([p(33), p(75), p(67), p(33.5)])).toEqual([2, 3, 9, 17]);
   });
   it('takes a second post from an hour only after every hour has given one', () => {
     const posts = [p(29.8), p(29.9), p(30), p(40)]; // three at 06:xx, one at 20:00

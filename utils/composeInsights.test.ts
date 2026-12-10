@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import {
   parseAsset, postPayout, parseHiveTime, percentile, median, ownRootPosts, payoutRange,
   hourBuckets, bestWindow, formatWindow, utcOffsetLabel, tagStats, pickCommunity,
-  authorFromPath, mapLimit, createLoadCache, fetchPaged, pickTimingSample, isMissingTagError, MIN_SAMPLE, type InsightPost,
+  authorFromPath, mapLimit, summarizeVotes, timingHeadline, windowsOverlap, createLoadCache, fetchPaged, pickTimingSample, isMissingTagError, MIN_SAMPLE, type InsightPost,
 } from './composeInsights';
 
 const composeSrc = readFileSync(resolve(__dirname, '../compose.ts'), 'utf8').split('\r\n').join('\n');
@@ -175,6 +175,57 @@ describe('bestWindow', () => {
     expect(bestWindow(b, 1)?.start).toBe(2);
     expect(bestWindow(new Array(24).fill(0))).toBeNull();
     expect(bestWindow([1, 2, 3])).toBeNull();
+  });
+});
+
+describe('summarizeVotes / timingHeadline', () => {
+  const at = (h: number, m = 0) => `2026-12-08T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00`;
+  // The #actifit shape: many small votes 01-03 UTC, one whale 15-17 UTC.
+  const actifit = [
+    ...Array.from({ length: 40 }, (_, i) => ({ time: at(1 + (i % 3), i), voter: `v${i}`, rshares: 10 })),
+    { time: at(15), voter: 'planetoceana', rshares: 2000 },
+    { time: at(16), voter: 'planetoceana', rshares: 2000 },
+    { time: at(16, 30), voter: 'small', rshares: 100 },
+    { time: at(17), voter: 'other', rshares: 300 },
+  ];
+  it('finds the count window separately from the value window', () => {
+    const s = summarizeVotes(actifit);
+    expect(s.valueWindow?.start).toBe(15);
+    expect(s.countWindow?.start).toBe(1);
+    expect(s.counts[1] + s.counts[2] + s.counts[3]).toBe(40);
+    expect(s.votes).toBe(44);
+  });
+  it('names a voter holding over half the value window, quoting their share of ALL value', () => {
+    const d = summarizeVotes(actifit).dominant;
+    expect(d?.voter).toBe('planetoceana');
+    expect(d?.share).toBeCloseTo(4000 / 4800);
+    expect(d?.windowShare).toBeCloseTo(4000 / 4400);
+  });
+  it('names nobody when value is spread out', () => {
+    const spread = Array.from({ length: 30 }, (_, i) => ({ time: at(15 + (i % 3)), voter: `u${i % 10}`, rshares: 100 }));
+    expect(summarizeVotes(spread).dominant).toBeNull();
+    // exactly half is not "more than half"
+    expect(summarizeVotes([{ time: at(5), voter: 'a', rshares: 1 }, { time: at(5), voter: 'b', rshares: 1 }]).dominant).toBeNull();
+  });
+  it('states both windows when they differ, with local times and the curator line', () => {
+    const h = timingHeadline(summarizeVotes(actifit), 180);
+    expect(h.lines[0]).toMatch(/^Most vote value: 15:00–18:00 UTC \(\d+%\) · most votes: 01:00–04:00 UTC \(\d+%\)$/);
+    expect(h.lines[1]).toBe('Your time (UTC+3): value 18:00–21:00 · votes 04:00–07:00');
+    expect(h.curator).toBe('Mostly one curator: @planetoceana (83% of all vote value here)');
+    expect(timingHeadline(summarizeVotes(actifit), 0).lines).toHaveLength(1);
+  });
+  it('keeps one line when the windows overlap, and when nothing is weighted', () => {
+    const same = Array.from({ length: 12 }, (_, i) => ({ time: at(14 + (i % 3)), voter: `u${i}`, rshares: 50 }));
+    const h = timingHeadline(summarizeVotes(same), 0);
+    expect(h.lines).toEqual(['Most vote value (100%) landed 14:00–17:00 UTC']);
+    expect(h.curator).toBeNull();
+    const unweighted = same.map(v => ({ time: v.time, voter: v.voter }));
+    expect(timingHeadline(summarizeVotes(unweighted), 60).lines).toEqual(['Most votes (100%) landed 14:00–17:00 UTC · your time 15:00–18:00 (UTC+1)']);
+  });
+  it('windowsOverlap wraps midnight', () => {
+    expect(windowsOverlap({ start: 22, width: 3, share: 0 }, { start: 0, width: 3, share: 0 })).toBe(true);
+    expect(windowsOverlap({ start: 15, width: 3, share: 0 }, { start: 1, width: 3, share: 0 })).toBe(false);
+    expect(windowsOverlap({ start: 14, width: 3, share: 0 }, { start: 16, width: 3, share: 0 })).toBe(true);
   });
 });
 
@@ -373,7 +424,8 @@ describe('compose.ts wiring', () => {
     expect(composeSrc).toMatch(/from '\.\/utils\/composeInsights'/);
     expect(composeSrc).toMatch(/mkTab\('insights'/);
     expect(composeSrc).toMatch(/payoutRange\(/);
-    expect(composeSrc).toMatch(/hourBuckets\(/);
+    expect(composeSrc).toMatch(/summarizeVotes\(/);
+    expect(composeSrc).toMatch(/timingHeadline\(/);
     expect(composeSrc).toMatch(/tagStats\(/);
   });
   it('keeps insights out of analyze() and analyzeGeo()', () => {

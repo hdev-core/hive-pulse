@@ -132,7 +132,7 @@ export const payoutRange = (posts: InsightPost[], author: string, community?: st
   return out;
 };
 
-export interface VoteLike { time?: string; rshares?: number | string }
+export interface VoteLike { time?: string; rshares?: number | string; voter?: string }
 
 /**
  * When votes land, by UTC hour. Each vote is weighted by its POSITIVE rshares (the stake
@@ -189,6 +189,84 @@ export const utcOffsetLabel = (offsetMinutes: number): string => {
   const sign = offsetMinutes > 0 ? '+' : '-';
   const abs = Math.abs(offsetMinutes), h = Math.floor(abs / 60), m = abs % 60;
   return `UTC${sign}${h}${m ? `:${String(m).padStart(2, '0')}` : ''}`;
+};
+
+/** True when two windows on the 24-hour clock share at least one hour. */
+export const windowsOverlap = (a: BestWindow, b: BestWindow): boolean => {
+  for (let k = 0; k < a.width; k++) if (((a.start + k - b.start + 24) % 24) < b.width) return true;
+  return false;
+};
+
+export interface VoteSummary {
+  /** Vote value (positive rshares) per UTC hour; equals `counts` when nothing carries rshares. */
+  value: number[];
+  /** Number of votes per UTC hour. */
+  counts: number[];
+  weighted: boolean;
+  votes: number;
+  valueWindow: BestWindow | null;
+  countWindow: BestWindow | null;
+  /**
+   * One voter holding more than half of the value inside the value window. `share` is
+   * their share of ALL vote value in the sample, which is what the panel quotes.
+   */
+  dominant: { voter: string; share: number; windowShare: number } | null;
+}
+
+/**
+ * Both measures of when votes land, plus the curator who may be behind the value curve.
+ * Measured on #actifit: one voter gave 75% of all vote value, all inside 15:00-18:00 UTC,
+ * so the value curve said 82% landed then while by count the busiest hours were 01:00-03:00.
+ * A single whale's schedule is not a community pattern, so the panel names them.
+ */
+export const summarizeVotes = (votes: VoteLike[], width = 3): VoteSummary => {
+  const { buckets: value, weighted, votes: n } = hourBuckets(votes);
+  const { buckets: counts } = hourBuckets(votes.map(v => ({ time: v.time })));
+  const valueWindow = bestWindow(value, width);
+  const countWindow = bestWindow(counts, width);
+  let dominant: VoteSummary['dominant'] = null;
+  if (weighted && valueWindow) {
+    const inWin = (h: number) => ((h - valueWindow.start + 24) % 24) < valueWindow.width;
+    const total = new Map<string, number>(), inside = new Map<string, number>();
+    let all = 0, winTotal = 0;
+    for (const v of votes) {
+      const t = parseHiveTime(v.time), r = Math.max(0, Number(v.rshares) || 0);
+      if (!Number.isFinite(t) || !r) continue;
+      const who = (v.voter || '').toLowerCase();
+      all += r;
+      total.set(who, (total.get(who) || 0) + r);
+      if (inWin(new Date(t).getUTCHours())) { winTotal += r; inside.set(who, (inside.get(who) || 0) + r); }
+    }
+    for (const [who, r] of inside) {
+      if (who && winTotal > 0 && r / winTotal > 0.5) { dominant = { voter: who, share: total.get(who)! / all, windowShare: r / winTotal }; break; }
+    }
+  }
+  return { value, counts, weighted, votes: n, valueWindow, countWindow, dominant };
+};
+
+/**
+ * The headline text, plain (the caller escapes and styles it). One line when the value
+ * and count windows overlap (or nothing is weighted); both windows when they differ, so a
+ * whale's hours are never presented as the only answer.
+ */
+export const timingHeadline = (s: VoteSummary, offsetMinutes = 0): { lines: string[]; curator: string | null } => {
+  const v = s.valueWindow, c = s.countWindow;
+  const pct = (w: BestWindow) => `${Math.round(w.share * 100)}%`;
+  const fw = (w: BestWindow, off = 0) => formatWindow(w.start, w.width, off);
+  const localLabel = offsetMinutes ? utcOffsetLabel(offsetMinutes) : '';
+  const lines: string[] = [];
+  if (!v || !c) return { lines, curator: null };
+  if (!s.weighted || windowsOverlap(v, c)) {
+    lines.push(`Most ${s.weighted ? 'vote value' : 'votes'} (${pct(s.weighted ? v : c)}) landed ${fw(s.weighted ? v : c)} UTC`
+      + (localLabel ? ` · your time ${fw(s.weighted ? v : c, offsetMinutes)} (${localLabel})` : ''));
+  } else {
+    lines.push(`Most vote value: ${fw(v)} UTC (${pct(v)}) · most votes: ${fw(c)} UTC (${pct(c)})`);
+    if (localLabel) lines.push(`Your time (${localLabel}): value ${fw(v, offsetMinutes)} · votes ${fw(c, offsetMinutes)}`);
+  }
+  const curator = s.dominant
+    ? `Mostly one curator: @${s.dominant.voter} (${Math.round(s.dominant.share * 100)}% of all vote value here)`
+    : null;
+  return { lines, curator };
 };
 
 export type TagHint = 'trending' | 'busy' | 'steady' | 'quiet';

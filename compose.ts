@@ -3,10 +3,10 @@ import { scanChipTags, chipLabel, CHIP_CLOSE_SEL } from './utils/tagScan';
 import { createKeywordSession } from './utils/focusKeyword';
 // Insights tab (advisory, never scored): the pure data logic lives in utils so it can be tested.
 import {
-  payoutRange, hourBuckets, bestWindow, formatWindow, utcOffsetLabel, tagStats, pickCommunity,
+  payoutRange, summarizeVotes, timingHeadline, tagStats, pickCommunity,
   authorFromPath, mapLimit, createLoadCache, fetchPaged, pickTimingSample, isMissingTagError,
   parseHiveTime, MIN_SAMPLE, CACHE_TTL_MS, SETTLE_HOURS,
-  type PayoutRange, type InsightPost, type VoteLike, type Loadable,
+  type PayoutRange, type InsightPost, type VoteLike, type VoteSummary, type BestWindow, type Loadable,
 } from './utils/composeInsights';
 // The stopword set is the JUDGE's, imported rather than copied. It decides whether a focus
 // keyword scores 35 or 0, so a panel copy that drifted from the judge's would promise
@@ -1582,7 +1582,7 @@ const ERROR_RETRY_MS = 61000; // just past createLoadCache's 60s error TTL
 
 /** One tag's newest-first feed. Read once and shared by the timing and tag sections. */
 interface Feed { posts: InsightPost[]; more: boolean; missing: boolean; at: number }
-interface VoteTiming { buckets: number[]; weighted: boolean; votes: number; posts: number }
+interface VoteTiming extends VoteSummary { posts: number }
 
 const authorCache = createLoadCache<InsightPost[]>();
 const feedCache = createLoadCache<Feed>();
@@ -1643,7 +1643,7 @@ const loadVoteTiming = async (sample: InsightPost[]): Promise<VoteTiming | null>
     return [] as VoteLike[];
   });
   if (sample.length && !ok) return null;
-  return { ...hourBuckets(lists.flat()), posts: ok };
+  return { ...summarizeVotes(lists.flat()), posts: ok };
 };
 
 const timingSample = (f: Feed) => pickTimingSample(f.posts, f.at, TIMED_POSTS);
@@ -1750,24 +1750,33 @@ const renderTimingSection = (pick: Pick): string => {
   if (!tst || tst.state === 'loading') return out + muted('Reading votes on recent posts…');
   if (tst.state === 'error') return out + failed('recent votes');
   const t = tst.value;
-  const win = bestWindow(t.buckets, 3);
-  if (!win || t.votes === 0) return out + muted(`No votes found on ${plural(t.posts, 'recent post')} here yet.`);
-  const max = Math.max(...t.buckets);
-  const inWin = (h: number) => ((h - win.start + 24) % 24) < win.width;
-  const total = t.buckets.reduce((s, x) => s + x, 0);
-  const bars = t.buckets.map((v, h) => {
-    const pct = max > 0 ? Math.max(3, Math.round((v / max) * 100)) : 3;
-    const col = inWin(h) ? '#f97316' : v > 0 ? '#475569' : '#1e293b';
-    return `<div title="${String(h).padStart(2, '0')}:00 UTC · ${Math.round((v / total) * 100)}%" style="flex:1;height:${pct}%;background:${col};border-radius:2px 2px 0 0"></div>`;
-  }).join('');
+  const win = t.valueWindow;
+  if (!win || !t.countWindow || t.votes === 0) return out + muted(`No votes found on ${plural(t.posts, 'recent post')} here yet.`);
+  // Two strips on one axis: vote VALUE (tall, orange window) and vote COUNT (thin, blue
+  // window). Value alone let one whale's schedule pass for the community's.
+  const strip = (vals: number[], w: BestWindow, on: string, height: number, unit: string) => {
+    const max = Math.max(...vals), total = vals.reduce((a, x) => a + x, 0);
+    const inW = (h: number) => ((h - w.start + 24) % 24) < w.width;
+    const bars = vals.map((v, h) => {
+      const pct = max > 0 ? Math.max(4, Math.round((v / max) * 100)) : 4;
+      const col = inW(h) ? on : v > 0 ? '#475569' : '#1e293b';
+      return `<div title="${String(h).padStart(2, '0')}:00 UTC · ${Math.round((v / total) * 100)}% of ${unit}" style="flex:1;height:${pct}%;background:${col};border-radius:1px 1px 0 0"></div>`;
+    }).join('');
+    return `<div style="display:flex;align-items:flex-end;gap:1px;height:${height}px">${bars}</div>`;
+  };
   const axis = [0, 6, 12, 18].map(h =>
     `<span style="position:absolute;left:${(h / 24) * 100}%">${String(h).padStart(2, '0')}</span>`).join('') +
     `<span style="position:absolute;right:0">UTC</span>`;
-  const off = -new Date().getTimezoneOffset();
-  const local = off ? ` · your time ${formatWindow(win.start, win.width, off)} (${utcOffsetLabel(off)})` : '';
-  out += `<div style="display:flex;align-items:flex-end;gap:1px;height:42px;background:#0f172a;border:1px solid #334155;border-radius:6px;padding:4px 4px 0">${bars}</div>
-    <div style="position:relative;height:11px;font-size:9px;color:#64748b;margin:3px 4px 6px">${axis}</div>
-    <div style="font-size:11px;color:#e2e8f0;line-height:1.5">Most ${t.weighted ? 'vote value' : 'votes'} (${Math.round(win.share * 100)}%) landed <strong style="color:#f97316">${formatWindow(win.start, win.width)} UTC</strong><span style="color:#94a3b8">${local}</span></div>`;
+  const legend = (c: string, l: string) => `<span style="display:inline-flex;align-items:center;gap:3px"><span style="width:7px;height:7px;border-radius:1px;background:${c}"></span>${l}</span>`;
+  const h = timingHeadline(t, -new Date().getTimezoneOffset());
+  out += `<div style="background:#0f172a;border:1px solid #334155;border-radius:6px;padding:4px 4px 0">
+      ${strip(t.value, win, '#f97316', 34, t.weighted ? 'vote value' : 'votes')}
+      ${t.weighted ? `<div style="height:2px"></div>${strip(t.counts, t.countWindow, '#38bdf8', 12, 'votes')}` : ''}
+    </div>
+    <div style="position:relative;height:11px;font-size:9px;color:#64748b;margin:3px 4px 2px">${axis}</div>
+    ${t.weighted ? `<div style="display:flex;gap:10px;font-size:9px;color:#64748b;margin:0 4px 6px">${legend('#f97316', 'vote value')}${legend('#38bdf8', 'number of votes')}</div>` : '<div style="height:4px"></div>'}
+    ${h.lines.map((l, i) => `<div style="font-size:${i ? 10 : 11}px;color:${i ? '#94a3b8' : '#e2e8f0'};line-height:1.5">${esc(l)}</div>`).join('')}
+    ${h.curator ? `<div style="font-size:10px;color:#fbbf24;line-height:1.5;margin-top:3px">${esc(h.curator)}</div>` : ''}`;
   const small = t.votes < 50 || t.posts < MIN_SETTLED ? ' Small sample: treat as a rough hint.' : '';
   return out + footnote(`From ${t.votes} votes on ${plural(t.posts, 'recent post')} here, each at least a day old${t.weighted ? ', weighted by vote value' : ''}. Votes cluster soon after posting, so this partly mirrors when people publish.${small}`);
 };

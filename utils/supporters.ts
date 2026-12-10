@@ -375,6 +375,13 @@ export const VOTE_BACK_BLOCK_TEXT: Record<VoteBackBlock, string> = {
 };
 
 /**
+ * A post this close to payout is treated as paid out: the Keychain prompt can sit open for
+ * minutes, and a vote that lands after payout is lost. Only matters now that older posts
+ * (up to 7 days) are vote-back targets.
+ */
+export const VOTE_BACK_PAYOUT_MARGIN_MS = 30 * 60_000;
+
+/**
  * Decide whether one of the supporter's posts can take a vote from `user`.
  *
  * Payout uses the post's own `payout_at`, falling back to created + 7 days. There is no
@@ -388,13 +395,6 @@ export const VOTE_BACK_BLOCK_TEXT: Record<VoteBackBlock, string> = {
  * recorded at rshares 0. Bridge caps active_votes, so the caller confirms with
  * `hasVoted` (database_api.list_votes) before broadcasting.
  */
-/**
- * A post this close to payout is treated as paid out: the Keychain prompt can sit open for
- * minutes, and a vote that lands after payout is lost. Only matters now that older posts
- * (up to 7 days) are vote-back targets.
- */
-export const VOTE_BACK_PAYOUT_MARGIN_MS = 30 * 60_000;
-
 export function checkVoteBack(post: LatestPost | null | undefined, user: string, nowMs: number): VoteBackCheck {
   if (!post?.author || !post.permlink) return { ok: false, reason: 'no-post' };
   const payoutAt = post.payout_at ? hiveTimeToMs(post.payout_at)

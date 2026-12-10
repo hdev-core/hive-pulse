@@ -1641,7 +1641,8 @@ const loadFeed = async (tag: string, deep: boolean): Promise<Feed | null> => {
     enough: deep ? (posts, pages) => {
       if (pages < FEED_PAGES) return false;
       const settled = settledPosts(posts, now);
-      return settled.length >= MIN_SETTLED && publishHours(settled).length === 24;
+      // 22, not 24: a mid-size tag with a dead hour or two would otherwise always walk to the cap.
+      return settled.length >= MIN_SETTLED && publishHours(settled).length >= 22;
     } : undefined,
   });
   if (!res) return missing ? { posts: [], more: false, missing: true, at: now } : null;

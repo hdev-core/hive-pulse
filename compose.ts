@@ -1580,14 +1580,18 @@ const FEED_PAGES = 3;         // a tag's feed: at most 60 newest posts (3 reques
 const DEEP_PAGES = 12;
 const MIN_SETTLED = 10;       // settled posts wanted before the deep walk stops early
 const FULL_DAY_HOURS = 24;    // publish span the deep walk aims for
-const NARROW_HOURS = 20;      // a timed sample spanning less than this is called out
-const TIMED_POSTS = 20;       // posts whose votes are timed: one get_active_votes each
+const NARROW_HOURS = 16;      // a timed sample from fewer distinct publish hours is called out
+// Posts whose votes are timed: one get_active_votes each. 24 so a full day gives one post
+// per publish hour; with fewer, the hours just after "now" were always the ones dropped.
+const TIMED_POSTS = 24;
 const MAX_TAGS = 6;
 const ERROR_RETRY_MS = 61000; // just past createLoadCache's 60s error TTL
 
 /** One tag's newest-first feed. Read once and shared by the timing and tag sections. */
 interface Feed { posts: InsightPost[]; more: boolean; missing: boolean; at: number }
-interface VoteTiming extends VoteSummary { posts: number; spanHours: number; from: number; to: number }
+// `hours`: distinct UTC publish hours timed. `capped`: the feed walk hit its page cap; kept
+// here so the footnote never pairs this timing with a later re-read of the feed.
+interface VoteTiming extends VoteSummary { posts: number; hours: number; from: number; to: number; capped: boolean }
 
 const authorCache = createLoadCache<InsightPost[]>();
 const feedCache = createLoadCache<Feed>();
@@ -1644,7 +1648,7 @@ const loadFeed = async (tag: string, deep: boolean): Promise<Feed | null> => {
   return { ...res, missing: false, at: now };
 };
 
-const loadVoteTiming = async (sample: InsightPost[]): Promise<VoteTiming | null> => {
+const loadVoteTiming = async (sample: InsightPost[], capped: boolean): Promise<VoteTiming | null> => {
   const loaded: InsightPost[] = [];
   const lists = await mapLimit(sample, 4, async (p) => {
     const v = await rpc('condenser_api.get_active_votes', [p.author, p.permlink]);
@@ -1654,7 +1658,8 @@ const loadVoteTiming = async (sample: InsightPost[]): Promise<VoteTiming | null>
   if (sample.length && !loaded.length) return null;
   // Coverage is over the posts whose votes were actually timed.
   const ts = loaded.map(p => parseHiveTime(p.created));
-  return { ...summarizeVotes(lists.flat()), posts: loaded.length, spanHours: publishSpanHours(loaded), from: Math.min(...ts), to: Math.max(...ts) };
+  const hours = new Set(ts.map(x => new Date(x).getUTCHours())).size;
+  return { ...summarizeVotes(lists.flat()), posts: loaded.length, hours, from: Math.min(...ts), to: Math.max(...ts), capped };
 };
 
 const timingSample = (f: Feed) => pickTimingSample(f.posts, f.at, TIMED_POSTS);
@@ -1673,7 +1678,7 @@ const startTiming = (tag: string) => {
   const f = feedCache.peek(feedKey(tag, wanted.pick));
   if (f?.state !== 'ok' || f.value.missing) return;
   const sample = timingSample(f.value);
-  if (sample.length >= MIN_SAMPLE) timingCache.get(tag, () => loadVoteTiming(sample), () => renderInsights());
+  if (sample.length >= MIN_SAMPLE) timingCache.get(tag, () => loadVoteTiming(sample, f.value.more), () => renderInsights());
 };
 const startLoads = () => {
   // The editor may have gone (SPA navigation) during the 900ms debounce.
@@ -1794,9 +1799,9 @@ const renderTimingSection = (pick: Pick): string => {
   const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16);
   // "Busy" only when the walk hit its page cap; a quiet tag can be narrow too.
   const span = `${hhmm(t.from)}–${hhmm(t.to)} UTC`;
-  const spread = t.spanHours >= NARROW_HOURS
+  const spread = t.hours >= NARROW_HOURS
     ? ' Posts are spread across the hours they were published, so this is not just when people post.'
-    : feed.more
+    : t.capped
       ? ` Busy here: only posts published ${span} could be timed, and votes cluster soon after posting, so this mostly mirrors when those went up.`
       : ` The settled posts here all went up ${span}, and votes cluster soon after posting, so this mostly mirrors when those went up.`;
   return out + footnote(`From ${t.votes} votes on ${plural(t.posts, 'recent post')} here, each at least a day old${t.weighted ? ', weighted by vote value' : ''}.${spread}${small}`);

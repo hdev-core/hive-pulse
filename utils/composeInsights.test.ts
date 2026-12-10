@@ -387,6 +387,10 @@ describe('pickTimingSample', () => {
     const hours = new Set(pickTimingSample(day, now, 20).map(x => x.created.slice(11, 13)));
     for (const h of ['20', '21', '22', '23']) expect(hours.has(h)).toBe(true);
   });
+  it('with n = 24 (what the panel times), a full day gives every publish hour', () => {
+    const day = Array.from({ length: 30 }, (_, i) => p(25 + i));
+    expect(new Set(pickTimingSample(day, now, 24).map(x => x.created.slice(11, 13))).size).toBe(24);
+  });
   it('takes a second post from an hour only after every hour has given one', () => {
     const posts = [p(29.8), p(29.9), p(30), p(40)]; // three at 06:xx, one at 20:00
     expect(pickTimingSample(posts, now, 2).map(x => x.permlink).sort()).toEqual(["h29.8", "h40"]);

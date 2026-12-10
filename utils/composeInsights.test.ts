@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import {
   parseAsset, postPayout, parseHiveTime, percentile, median, ownRootPosts, payoutRange,
   hourBuckets, bestWindow, formatWindow, utcOffsetLabel, tagStats, pickCommunity,
-  authorFromPath, mapLimit, createLoadCache, fetchPaged, pickTimingSample, MIN_SAMPLE, type InsightPost,
+  authorFromPath, mapLimit, createLoadCache, fetchPaged, pickTimingSample, isMissingTagError, MIN_SAMPLE, type InsightPost,
 } from './composeInsights';
 
 const composeSrc = readFileSync(resolve(__dirname, '../compose.ts'), 'utf8').split('\r\n').join('\n');
@@ -99,6 +99,27 @@ describe('ownRootPosts / payoutRange', () => {
     expect(r.tooSmall).toBe(true);
     expect(payoutRange([], 'alice')).toMatchObject({ n: 0, tooSmall: true });
   });
+  it('leaves out unpaid posts under a day old, which read as ~$0', () => {
+    const now = Date.UTC(2026, 11, 10, 12);
+    const ago = (h: number) => new Date(now - h * 3600000).toISOString().slice(0, 19);
+    const posts = [
+      post({ pay: 0.01, created: ago(0.1) }), post({ pay: 0.2, created: ago(5) }),
+      ...[4, 5, 6, 7, 8].map((pay, i) => post({ pay, created: ago(30 + i * 24) })),
+    ];
+    const r = payoutRange(posts, 'alice', undefined, now);
+    expect(r).toMatchObject({ n: 5, fresh: 2, basis: 'mixed', median: 6 });
+  });
+  it('uses only paid-out posts once there are enough of them', () => {
+    const now = Date.UTC(2026, 11, 10, 12);
+    const paid = [1, 2, 3, 4, 5].map(v => post({
+      is_paidout: true, author_payout_value: `${v.toFixed(3)} HBD`, created: '2026-11-01T00:00:00',
+    }));
+    const pending = [100, 200].map(pay => post({ pay, created: '2026-12-08T00:00:00' }));
+    const r = payoutRange([...paid, ...pending], 'alice', undefined, now);
+    expect(r).toMatchObject({ n: 5, basis: 'paid', median: 3, fresh: 0 });
+    // Four paid-out posts are not enough on their own, so settled pending ones join them.
+    expect(payoutRange([...paid.slice(1), ...pending], 'alice', undefined, now)).toMatchObject({ n: 6, basis: 'mixed' });
+  });
   it('adds the author median in the chosen community when they post there', () => {
     const posts = [
       post({ pay: 1, community: 'hive-1' , category: 'hive-1' }),
@@ -163,6 +184,8 @@ describe('formatWindow / utcOffsetLabel', () => {
     expect(formatWindow(22, 3)).toBe('22:00–01:00');
     expect(formatWindow(14, 3, 180)).toBe('17:00–20:00');
     expect(formatWindow(1, 3, -300)).toBe('20:00–23:00');
+    expect(formatWindow(14, 3, 330)).toBe('19:30–22:30');
+    expect(formatWindow(23, 3, -570)).toBe('13:30–16:30');
   });
   it('labels offsets', () => {
     expect(utcOffsetLabel(0)).toBe('UTC');
@@ -220,6 +243,10 @@ describe('pickCommunity / authorFromPath', () => {
     expect(authorFromPath('/@hdev/my-post/edit')).toBe('hdev');
     expect(authorFromPath('/e/@itx.wardah/draft')).toBe('itx.wardah');
     expect(authorFromPath('/submit')).toBeNull();
+    // A post or profile URL is not proof of who is writing.
+    expect(authorFromPath('/@bob/publishing-tips')).toBeNull();
+    expect(authorFromPath('/@bob')).toBeNull();
+    expect(authorFromPath('/hive-1/@bob/post/edit')).toBeNull();
   });
 });
 
@@ -250,6 +277,12 @@ describe('fetchPaged', () => {
     expect(capped).toMatchObject({ more: true });
     expect(capped?.posts.length).toBe(20);
   });
+  it('stops when enough() says so, reporting more', async () => {
+    const calls: Array<string | undefined> = [];
+    const r = await fetchPaged(pager(calls), { pageSize: 20, maxPages: 5, enough: (_posts, pages) => pages >= 1 });
+    expect(calls.length).toBe(1);
+    expect(r).toMatchObject({ more: true });
+  });
   it('is null when the first page fails and keeps earlier pages when a later one does', async () => {
     expect(await fetchPaged(pager([], 0), { pageSize: 20, maxPages: 3 })).toBeNull();
     const r = await fetchPaged(pager([], 1), { pageSize: 20, maxPages: 3 });
@@ -262,14 +295,26 @@ describe('pickTimingSample', () => {
   const now = Date.UTC(2026, 11, 10, 12);
   const p = (hoursAgo: number, extra: Partial<InsightPost> = {}): InsightPost =>
     ({ author: 'a', permlink: `h${hoursAgo}`, created: new Date(now - hoursAgo * 3600000).toISOString().slice(0, 19), ...extra });
-  it('prefers settled posts, newest first, then tops up with the oldest fresh ones', () => {
+  it('takes settled posts only, newest first', () => {
     const posts = [p(1), p(5), p(20), p(30), p(50), p(100)];
-    expect(pickTimingSample(posts, now, 4).map(x => x.permlink)).toEqual(['h30', 'h50', 'h100', 'h20']);
+    expect(pickTimingSample(posts, now, 4).map(x => x.permlink)).toEqual(['h30', 'h50', 'h100']);
     expect(pickTimingSample(posts, now, 2).map(x => x.permlink)).toEqual(['h30', 'h50']);
+  });
+  it('returns nothing when no post has settled (a busy tag whose feed spans hours)', () => {
+    expect(pickTimingSample([p(0.5), p(3), p(11.7)], now)).toEqual([]);
   });
   it('skips pinned posts and comments', () => {
     const posts = [p(30, { stats: { is_pinned: true } }), p(40, { depth: 1 }), p(60)];
     expect(pickTimingSample(posts, now).map(x => x.permlink)).toEqual(['h60']);
+  });
+});
+
+describe('isMissingTagError', () => {
+  it('recognises bridge asserts for unknown tags and communities', () => {
+    expect(isMissingTagError({ code: -32602, data: { extension: { assertion_expression: 'Tag hive-999999 does not exist' } } })).toBe(true);
+    expect(isMissingTagError({ message: 'given community name is not valid' })).toBe(true);
+    expect(isMissingTagError({ code: -32000, message: 'Internal Error' })).toBe(false);
+    expect(isMissingTagError(undefined)).toBe(false);
   });
 });
 
@@ -331,11 +376,21 @@ describe('compose.ts wiring', () => {
     expect(composeSrc).toMatch(/hourBuckets\(/);
     expect(composeSrc).toMatch(/tagStats\(/);
   });
-  it('keeps insights out of analyze()', () => {
-    const start = composeSrc.indexOf('const analyze = (');
-    const end = composeSrc.indexOf('\n};', start);
-    expect(start).toBeGreaterThan(-1);
-    const body = composeSrc.slice(start, end);
-    expect(body).not.toMatch(/insight|payoutRange|tagStats|hourBuckets/i);
+  it('keeps insights out of analyze() and analyzeGeo()', () => {
+    for (const fn of ['const analyze = (', 'const analyzeGeo = (']) {
+      const start = composeSrc.indexOf(fn);
+      const end = composeSrc.indexOf('\n};', start);
+      expect(start).toBeGreaterThan(-1);
+      expect(composeSrc.slice(start, end)).not.toMatch(/insight|composeInsights|payoutRange|tagStats|hourBuckets|feedCache|timingCache/i);
+    }
+  });
+  it('renderPanel records lastArgs BEFORE the Insights early return', () => {
+    // Otherwise switching back to SEO/GEO after typing on the Insights tab would show a stale analysis.
+    const start = composeSrc.indexOf('function renderPanel(');
+    const fn = composeSrc.slice(start, composeSrc.indexOf('\n}', start));
+    const setArgs = fn.indexOf('lastArgs = {');
+    const early = fn.indexOf("if (activeTab === 'insights')");
+    expect(setArgs).toBeGreaterThan(-1);
+    expect(early).toBeGreaterThan(setArgs);
   });
 });

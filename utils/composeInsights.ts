@@ -85,8 +85,15 @@ export const ownRootPosts = (posts: InsightPost[], author: string): InsightPost[
     && !(p.max_accepted_payout !== undefined && parseAsset(p.max_accepted_payout) === 0));
 };
 
+/** A post that has not paid out and is younger than this is still collecting votes. */
+export const SETTLE_HOURS = 24;
+
 export interface PayoutRange {
   n: number;
+  /** 'paid': only paid-out posts (enough of them); 'mixed': paid-out plus settled pending ones. */
+  basis: 'paid' | 'mixed';
+  /** Own posts left out because they are unpaid and under SETTLE_HOURS old. */
+  fresh: number;
   tooSmall: boolean;
   p25: number;
   median: number;
@@ -95,11 +102,23 @@ export interface PayoutRange {
   community?: { name: string; n: number; median: number };
 }
 
-export const payoutRange = (posts: InsightPost[], author: string, community?: string): PayoutRange => {
+/**
+ * The author's typical payout. A post made five minutes ago reads as ~$0 pending, so
+ * unpaid posts under SETTLE_HOURS old are left out; and once at least MIN_SAMPLE posts
+ * have paid out, only paid-out posts count, since a pending figure can still move.
+ */
+export const payoutRange = (posts: InsightPost[], author: string, community?: string, now = Date.now()): PayoutRange => {
   const own = ownRootPosts(posts, author);
-  const vals = own.map(postPayout).sort((a, b) => a - b);
+  const cut = now - SETTLE_HOURS * 3600000;
+  const settled = own.filter(p => p.is_paidout || !(parseHiveTime(p.created) > cut));
+  const paid = settled.filter(p => p.is_paidout);
+  const basis = paid.length >= MIN_SAMPLE ? 'paid' : 'mixed';
+  const sample = basis === 'paid' ? paid : settled;
+  const vals = sample.map(postPayout).sort((a, b) => a - b);
   const out: PayoutRange = {
     n: vals.length,
+    basis,
+    fresh: own.length - settled.length,
     tooSmall: vals.length < MIN_SAMPLE,
     p25: percentile(vals, 0.25),
     median: percentile(vals, 0.5),
@@ -107,7 +126,7 @@ export const payoutRange = (posts: InsightPost[], author: string, community?: st
   };
   if (community) {
     const c = community.toLowerCase();
-    const inC = own.filter(p => (p.community || p.category || '').toLowerCase() === c);
+    const inC = sample.filter(p => (p.community || p.category || '').toLowerCase() === c);
     if (inC.length) out.community = { name: community, n: inC.length, median: median(inC.map(postPayout)) };
   }
   return out;
@@ -151,14 +170,15 @@ export const bestWindow = (buckets: number[], width = 3): BestWindow | null => {
   return { start: bestStart, width: w, share: best / total };
 };
 
-const hh = (h: number) => `${String(((h % 24) + 24) % 24).padStart(2, '0')}:00`;
+const hhmm = (min: number) => {
+  const m = ((Math.round(min) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+};
 
-/** "14:00–17:00" for start 14, width 3; offsetMinutes shifts it into a local zone. */
+/** "14:00–17:00" for start 14, width 3; offsetMinutes shifts it into a local zone (UTC+5:30 → "19:30–22:30"). */
 export const formatWindow = (start: number, width: number, offsetMinutes = 0): string => {
-  const shift = offsetMinutes / 60;
-  // Whole-hour zones show whole hours; a :30/:45 zone is rounded down, and the label says so.
-  const s = Math.floor(start + shift);
-  return `${hh(s)}–${hh(s + width)}`;
+  const s = start * 60 + offsetMinutes;
+  return `${hhmm(s)}–${hhmm(s + width * 60)}`;
 };
 
 /**
@@ -225,22 +245,33 @@ export const pickCommunity = (tags: string[], url = ''): { tag: string; isCommun
   return tags[0] ? { tag: tags[0], isCommunity: false } : null;
 };
 
-/** `/@alice/...` in an editor path (Ecency edit, PeakD /e/@alice) names the author. */
+/**
+ * The author named by an EDIT url: Ecency `/@alice/<permlink>/edit`, PeakD `/e/@alice/...`.
+ * Any other `/@user/` path is someone's post or profile, not proof of who is writing, so it
+ * returns null and the caller falls back to the stored account.
+ */
 export const authorFromPath = (path: string): string | null => {
-  const m = path.match(/\/@([a-z0-9][a-z0-9.-]{1,15})(?:\/|$)/i);
+  const m = path.match(/^\/@([a-z0-9][a-z0-9.-]{1,15})\/[^/]+\/edit\/?$/i)
+    || path.match(/^\/e\/@([a-z0-9][a-z0-9.-]{1,15})(?:\/|$)/i);
   return m ? m[1].toLowerCase() : null;
+};
+
+/** bridge answers an unknown tag or community with an assert "Tag x does not exist". */
+export const isMissingTagError = (err: unknown): boolean => {
+  try { return /does not exist|not valid/i.test(JSON.stringify(err)); } catch { return false; }
 };
 
 /**
  * Walk a newest-first feed (bridge.get_ranked_posts caps a page at 20) until a page comes
  * back short, a non-pinned post is older than `stopBefore`, or `maxPages` is reached.
- * Null only when the FIRST page fails; a later failure keeps what was already read.
- * `more` is true when it stopped at the page cap with a full last page, i.e. there may
- * be more posts inside the window than were read.
+ * `enough(posts, pagesRead)` can stop it early. Null only when the FIRST page fails; a
+ * later failure keeps what was already read. `more` is true when it stopped on a full page
+ * (page cap or `enough`) before reaching `stopBefore`, i.e. there may be more posts inside
+ * the window than were read.
  */
 export const fetchPaged = async (
   fetchPage: (start?: { author: string; permlink: string }) => Promise<InsightPost[] | null>,
-  opts: { pageSize: number; maxPages: number; stopBefore?: number },
+  opts: { pageSize: number; maxPages: number; stopBefore?: number; enough?: (posts: InsightPost[], pages: number) => boolean },
 ): Promise<{ posts: InsightPost[]; more: boolean } | null> => {
   const posts: InsightPost[] = [];
   const seen = new Set<string>();
@@ -256,26 +287,25 @@ export const fetchPaged = async (
     if (got.length < opts.pageSize || !last?.author || !last?.permlink) return { posts, more: false };
     if (opts.stopBefore !== undefined
       && got.some(p => !p.stats?.is_pinned && parseHiveTime(p.created) < opts.stopBefore!)) return { posts, more: false };
+    if (opts.enough?.(posts, page + 1)) return { posts, more: true };
     start = { author: last.author, permlink: last.permlink };
   }
   return { posts, more: true };
 };
 
 /**
- * Which posts to time votes on. A post under a day old is still collecting its votes, so
- * timing it alone skews the curve toward whatever hour it is now (measured on LeoFinance:
- * the 20 newest posts were all under 12 hours old and put 30% of the day's vote value at
- * 01:00 UTC). So: settled posts (at least `minAgeHours` old) first, newest of them first,
- * topped up with younger ones only when there are not enough. Pinned posts are skipped.
+ * Which posts to time votes on: settled ones only (at least SETTLE_HOURS old), newest
+ * first, pinned posts skipped. A post under a day old is still collecting its votes, and
+ * timing those skews the curve toward whatever hour it is now (measured on LeoFinance: the
+ * 20 newest posts were all under 12 hours old and put 30% of the vote value at 01:00 UTC).
+ * May return fewer than `n`, or none; the caller decides whether that is enough to show.
  */
-export const pickTimingSample = (posts: InsightPost[], now: number, n = 20, minAgeHours = 24): InsightPost[] => {
-  const roots = posts.filter(p => (p.depth ?? 0) === 0 && !p.stats?.is_pinned && p.author && p.permlink
-    && Number.isFinite(parseHiveTime(p.created)));
-  const byNewest = [...roots].sort((a, b) => parseHiveTime(b.created) - parseHiveTime(a.created));
-  const cut = now - minAgeHours * 3600000;
-  const settled = byNewest.filter(p => parseHiveTime(p.created) <= cut);
-  const fresh = byNewest.filter(p => parseHiveTime(p.created) > cut);
-  return [...settled, ...fresh.slice().reverse()].slice(0, n);
+export const pickTimingSample = (posts: InsightPost[], now: number, n = 20): InsightPost[] => {
+  const cut = now - SETTLE_HOURS * 3600000;
+  return posts
+    .filter(p => (p.depth ?? 0) === 0 && !p.stats?.is_pinned && p.author && p.permlink && parseHiveTime(p.created) <= cut)
+    .sort((a, b) => parseHiveTime(b.created) - parseHiveTime(a.created))
+    .slice(0, n);
 };
 
 /** Run `fn` over `items` with at most `limit` in flight; results keep input order. */

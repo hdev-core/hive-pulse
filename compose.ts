@@ -4,8 +4,9 @@ import { createKeywordSession } from './utils/focusKeyword';
 // Insights tab (advisory, never scored): the pure data logic lives in utils so it can be tested.
 import {
   payoutRange, hourBuckets, bestWindow, formatWindow, utcOffsetLabel, tagStats, pickCommunity,
-  authorFromPath, mapLimit, createLoadCache, fetchPaged, pickTimingSample, MIN_SAMPLE, CACHE_TTL_MS,
-  type PayoutRange, type TagStats, type InsightPost, type VoteLike, type Loadable,
+  authorFromPath, mapLimit, createLoadCache, fetchPaged, pickTimingSample, isMissingTagError,
+  parseHiveTime, MIN_SAMPLE, CACHE_TTL_MS, SETTLE_HOURS,
+  type PayoutRange, type InsightPost, type VoteLike, type Loadable,
 } from './utils/composeInsights';
 // The stopword set is the JUDGE's, imported rather than copied. It decides whether a focus
 // keyword scores 35 or 0, so a panel copy that drifted from the judge's would promise
@@ -88,13 +89,17 @@ try {
   });
 } catch {}
 
-const rpc = async (method: string, params: any): Promise<any> => {
+// `isFinal` lets a caller stop on an error no other node would answer differently (the
+// Insights tab: "Tag x does not exist"). Without it, behaviour is unchanged.
+const rpc = async (method: string, params: any, isFinal?: (error: any) => boolean): Promise<any> => {
   const body = JSON.stringify({ jsonrpc: '2.0', method, params, id: 1 });
   for (const node of [hiveApi, ...hiveApiFallbacks]) {
     try {
       const r = await fetch(node, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
-      const result = (await r.json()).result;
+      const json = await r.json();
+      const result = json?.result;
       if (result !== undefined && result !== null) return result;
+      if (json?.error && isFinal?.(json.error)) return null;
     } catch { /* try next node */ }
   }
   return null;
@@ -1566,18 +1571,25 @@ const renderGeoTab = (body: HTMLElement, a: Analysis) => {
 // ten minutes (per author, per community, per tag) and each section fails on its own.
 const AUTHOR_POSTS = 20;      // the author's recent root posts
 const PAGE = 20;              // bridge.get_ranked_posts refuses a limit above 20
+const FEED_PAGES = 3;         // a tag's feed: at most 60 newest posts (3 requests)
+// The timing tag/community may walk further, because in a busy tag 60 posts span only
+// hours (measured: #hive 11.7h, #photography 8.1h) and none of them has settled yet.
+const DEEP_PAGES = 8;
+const MIN_SETTLED = 10;       // settled posts wanted before the deep walk stops early
 const TIMED_POSTS = 20;       // posts whose votes are timed: one get_active_votes each
-const FEED_PAGES = 3;         // so at most 60 newest posts (3 requests) per feed read
 const MAX_TAGS = 6;
+const ERROR_RETRY_MS = 61000; // just past createLoadCache's 60s error TTL
 
-interface VoteTiming { buckets: number[]; weighted: boolean; votes: number; posts: number; title: string }
+/** One tag's newest-first feed. Read once and shared by the timing and tag sections. */
+interface Feed { posts: InsightPost[]; more: boolean; missing: boolean; at: number }
+interface VoteTiming { buckets: number[]; weighted: boolean; votes: number; posts: number }
 
 const authorCache = createLoadCache<InsightPost[]>();
+const feedCache = createLoadCache<Feed>();
 const timingCache = createLoadCache<VoteTiming>();
-const tagCache = createLoadCache<TagStats>();
 
-// Who is writing: the editor URL when it names the author (Ecency edit, PeakD /e/@user),
-// else the active HivePulse account. Read once, then kept live.
+// Who is writing: an EDIT url that names the author (Ecency /@u/<permlink>/edit, PeakD
+// /e/@u/...), else the active HivePulse account. Read once, then kept live.
 let storedAuthor: string | null | undefined; // undefined = not read yet
 let authorReadStarted = false;
 const readStoredAuthor = () => {
@@ -1602,83 +1614,143 @@ const loadAuthorPosts = async (author: string): Promise<InsightPost[] | null> =>
   return Array.isArray(r) ? r : null;
 };
 
-// Newest-first feed for a tag or community, paged until it reaches `days` back or the cap.
-const readFeed = (tag: string, days: number, now: number) =>
-  fetchPaged(async (start) => {
+type Pick = { tag: string; isCommunity: boolean } | null;
+// The timing tag's feed is read "deep"; every other tag's is not. The key carries that,
+// so the timing tag is fetched once and its tag row reuses the same feed.
+const feedKey = (tag: string, pick: Pick) => `${tag}|${pick?.tag === tag ? 'deep' : 'flat'}`;
+
+const loadFeed = async (tag: string, deep: boolean): Promise<Feed | null> => {
+  const now = Date.now();
+  let missing = false;
+  const res = await fetchPaged(async (start) => {
     const r = await rpc('bridge.get_ranked_posts', {
       sort: 'created', tag, limit: PAGE, ...(start ? { start_author: start.author, start_permlink: start.permlink } : {}),
-    });
+    }, (e) => (missing = isMissingTagError(e)));
     return Array.isArray(r) ? r : null;
-  }, { pageSize: PAGE, maxPages: FEED_PAGES, stopBefore: now - days * 86400000 });
+  }, {
+    pageSize: PAGE, maxPages: deep ? DEEP_PAGES : FEED_PAGES, stopBefore: now - 7 * 86400000,
+    enough: deep ? (posts, pages) => pages >= FEED_PAGES && pickTimingSample(posts, now, MIN_SETTLED).length >= MIN_SETTLED : undefined,
+  });
+  if (!res) return missing ? { posts: [], more: false, missing: true, at: now } : null;
+  return { ...res, missing: false, at: now };
+};
 
-const loadVoteTiming = async (tag: string): Promise<VoteTiming | null> => {
-  const now = Date.now();
-  // Two days back gives settled (24h+) posts to time even in a busy community.
-  const feed = await readFeed(tag, 2, now);
-  if (!feed) return null;
-  const posts: any[] = pickTimingSample(feed.posts, now, TIMED_POSTS);
+const loadVoteTiming = async (sample: InsightPost[]): Promise<VoteTiming | null> => {
   let ok = 0;
-  const lists = await mapLimit(posts, 4, async (p: any) => {
+  const lists = await mapLimit(sample, 4, async (p) => {
     const v = await rpc('condenser_api.get_active_votes', [p.author, p.permlink]);
     if (Array.isArray(v)) { ok++; return v as VoteLike[]; }
     return [] as VoteLike[];
   });
-  if (posts.length && !ok) return null;
-  const h = hourBuckets(lists.flat());
-  const title = ((feed.posts as any[]).find(p => p.community_title)?.community_title as string) || '';
-  return { ...h, posts: ok, title };
+  if (sample.length && !ok) return null;
+  return { ...hourBuckets(lists.flat()), posts: ok };
 };
 
-const loadTagStats = async (tag: string): Promise<TagStats | null> => {
-  const now = Date.now();
-  const res = await readFeed(tag, 7, now);
-  if (!res) return null;
-  return tagStats(tag, res.posts, now, { more: res.more, trending: !!trendingTags?.includes(tag) });
+const timingSample = (f: Feed) => pickTimingSample(f.posts, f.at, TIMED_POSTS);
+
+// A cache entry needs (re)loading when absent, or settled and past its TTL.
+const needsLoad = (st: Loadable<unknown> | undefined): boolean =>
+  !st || (st.state !== 'loading' && Date.now() - st.at > (st.state === 'ok' ? CACHE_TTL_MS : 60000));
+
+// Feeds and votes are loaded on a debounce, so typing a tag letter by letter (hive.blog's
+// plain-text tag field) does not start a ~20-request load for every prefix. Render only
+// peeks at these caches.
+let wanted: { tags: string[]; pick: Pick } = { tags: [], pick: null };
+let loadTimer: ReturnType<typeof setTimeout> | null = null;
+const startTiming = (tag: string) => {
+  if (activeTab !== 'insights' || wanted.pick?.tag !== tag) return;
+  const f = feedCache.peek(feedKey(tag, wanted.pick));
+  if (f?.state !== 'ok' || f.value.missing) return;
+  const sample = timingSample(f.value);
+  if (sample.length >= MIN_SAMPLE) timingCache.get(tag, () => loadVoteTiming(sample), () => renderInsights());
+};
+const startLoads = () => {
+  if (activeTab !== 'insights') return;
+  const { tags, pick } = wanted;
+  const all = new Set(tags.slice(0, MAX_TAGS));
+  if (pick) all.add(pick.tag);
+  for (const tag of all) {
+    const deep = pick?.tag === tag;
+    feedCache.get(feedKey(tag, pick), () => loadFeed(tag, deep), () => { renderInsights(); if (deep) startTiming(tag); });
+  }
+  if (pick) startTiming(pick.tag);
+};
+const scheduleLoads = () => {
+  if (loadTimer) clearTimeout(loadTimer);
+  loadTimer = setTimeout(() => { loadTimer = null; startLoads(); }, 900);
+};
+
+// A failed section says it will try again, so it must: re-render once the error TTL has
+// passed, which finds the entry stale and schedules the reload.
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+const scheduleRetry = () => {
+  if (retryTimer) return;
+  retryTimer = setTimeout(() => { retryTimer = null; renderInsights(); }, ERROR_RETRY_MS);
 };
 
 const money = (n: number) => !Number.isFinite(n) ? '–' : n >= 100 ? `$${Math.round(n)}` : `$${n.toFixed(2)}`;
 const muted = (html: string) => `<div style="font-size:10px;color:#94a3b8;line-height:1.5">${html}</div>`;
 const footnote = (html: string) => `<div style="font-size:9px;color:#64748b;line-height:1.5;margin-top:6px">${html}</div>`;
-const failed = (what: string) => `<div style="font-size:10px;color:#fca5a5;line-height:1.5">Couldn't load ${what}. It will retry shortly.</div>`;
+const failed = (what: string) => { scheduleRetry(); return `<div style="font-size:10px;color:#fca5a5;line-height:1.5">Couldn't load ${what}. Trying again in a minute.</div>`; };
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 const renderPayoutSection = (author: string | null, community: string | null): string => {
-  let out = sectionHeader(`Expected payout${author ? ` · @${esc(author)}` : ''}`);
+  let out = sectionHeader(`Typical payout${author ? ` · @${esc(author)}` : ''}`);
   if (!author) {
     if (storedAuthor === undefined) return out + muted('Looking up your account…');
     return out + muted('Open HivePulse and pick your account to see your payout range.');
   }
+  // One request, and the author does not change as you type, so no debounce.
   const st = authorCache.get(author, () => loadAuthorPosts(author), () => renderInsights());
   if (st.state === 'loading') return out + muted('Loading your recent posts…');
   if (st.state === 'error') return out + failed('your recent posts');
   const r: PayoutRange = payoutRange(st.value, author, community || undefined);
+  const freshNote = r.fresh ? ` ${plural(r.fresh, 'post')} under a day old left out.` : '';
   if (r.tooSmall) {
-    return out + muted(r.n
-      ? `Only ${r.n} recent root post${r.n === 1 ? '' : 's'} found. A range needs at least ${MIN_SAMPLE}, so none is shown.`
-      : `No recent root posts found for @${esc(author)}, so there is no range to show yet.`);
+    return out + muted((r.n
+      ? `Only ${plural(r.n, 'settled root post')} found. A range needs at least ${MIN_SAMPLE}, so none is shown.`
+      : `No settled root posts found for @${esc(author)}, so there is no range to show yet.`) + freshNote);
   }
   out += `<div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:4px">
       <span style="font-size:18px;font-weight:700;color:#e2e8f0">${money(r.p25)} – ${money(r.p75)}</span>
       <span style="font-size:10px;color:#94a3b8">median <strong style="color:#cbd5e1">${money(r.median)}</strong></span>
     </div>` +
-    muted(`Your typical post (middle half) over your last ${r.n} root posts.`);
+    muted(`Your typical post (middle half) over your last ${r.n} ${r.basis === 'paid' ? 'paid-out posts' : 'posts (paid out, or pending and over a day old)'}.${freshNote}`);
   if (r.community && community) {
     out += `<div style="font-size:10px;color:#cbd5e1;margin-top:5px">In ${esc(community)}: median <strong>${money(r.community.median)}</strong>` +
-      ` <span style="color:#64748b">(${r.community.n} post${r.community.n === 1 ? '' : 's'})</span></div>`;
+      ` <span style="color:#64748b">(${plural(r.community.n, 'post')})</span></div>`;
   }
-  return out + footnote(`An estimate from your past posts, not a prediction. Paid-out plus pending payouts in HBD value; reblogs and payout-declined posts excluded.`);
+  return out + footnote(`An estimate from your past posts, not a prediction. HBD value; reblogs and payout-declined posts excluded.`);
 };
 
-const renderTimingSection = (pick: { tag: string; isCommunity: boolean } | null): string => {
+const renderTimingSection = (pick: Pick): string => {
   if (!pick) return sectionHeader('When votes land') + muted('Add a community or tag to see when votes land on recent posts there.');
-  const st = timingCache.get(pick.tag, () => loadVoteTiming(pick.tag), () => renderInsights());
-  const where = (st.state === 'ok' && st.value.title) ? `${esc(st.value.title)} <span style="color:#64748b">(${esc(pick.tag)})</span>` : esc(pick.tag);
+  const fst = feedCache.peek(feedKey(pick.tag, pick));
+  // A community title only for a real community, and only from a post actually in it:
+  // a plain tag's posts carry whatever community they were posted to.
+  const title = (pick.isCommunity && fst?.state === 'ok'
+    && (fst.value.posts as any[]).find(p => p.community === pick.tag && p.community_title)?.community_title) || '';
+  const where = title ? `${esc(title)} <span style="color:#64748b">(${esc(pick.tag)})</span>` : esc(pick.tag);
   let out = sectionHeader(`When votes land · ${pick.isCommunity ? 'community' : 'tag'}`) +
     `<div style="font-size:10px;color:#cbd5e1;margin:-3px 0 7px">${where}</div>`;
-  if (st.state === 'loading') return out + muted('Reading votes on recent posts…');
-  if (st.state === 'error') return out + failed('recent votes');
-  const t = st.value;
+  if (!fst || fst.state === 'loading') return out + muted('Reading recent posts…');
+  if (fst.state === 'error') return out + failed('recent posts');
+  const feed = fst.value;
+  if (feed.missing) return out + muted(pick.isCommunity ? `No such community: ${esc(pick.tag)}.` : `No posts in #${esc(pick.tag)} yet, so there are no votes to time.`);
+  const sample = timingSample(feed);
+  if (sample.length < MIN_SAMPLE) {
+    const cut = feed.at - SETTLE_HOURS * 3600000;
+    const fresh = feed.posts.some(p => parseHiveTime(p.created) > cut);
+    return out + muted(fresh
+      ? 'Posts here are still collecting votes; not enough settled posts yet.'
+      : 'Too few posts here to show when votes land.');
+  }
+  const tst = timingCache.peek(pick.tag);
+  if (!tst || tst.state === 'loading') return out + muted('Reading votes on recent posts…');
+  if (tst.state === 'error') return out + failed('recent votes');
+  const t = tst.value;
   const win = bestWindow(t.buckets, 3);
-  if (!win || t.votes === 0) return out + muted(`No votes found on the ${t.posts} newest posts here yet.`);
+  if (!win || t.votes === 0) return out + muted(`No votes found on ${plural(t.posts, 'recent post')} here yet.`);
   const max = Math.max(...t.buckets);
   const inWin = (h: number) => ((h - win.start + 24) % 24) < win.width;
   const total = t.buckets.reduce((s, x) => s + x, 0);
@@ -1695,23 +1767,26 @@ const renderTimingSection = (pick: { tag: string; isCommunity: boolean } | null)
   out += `<div style="display:flex;align-items:flex-end;gap:1px;height:42px;background:#0f172a;border:1px solid #334155;border-radius:6px;padding:4px 4px 0">${bars}</div>
     <div style="position:relative;height:11px;font-size:9px;color:#64748b;margin:3px 4px 6px">${axis}</div>
     <div style="font-size:11px;color:#e2e8f0;line-height:1.5">Most ${t.weighted ? 'vote value' : 'votes'} (${Math.round(win.share * 100)}%) landed <strong style="color:#f97316">${formatWindow(win.start, win.width)} UTC</strong><span style="color:#94a3b8">${local}</span></div>`;
-  return out + footnote(`From ${t.votes} votes on the ${t.posts} newest posts here${t.weighted ? ', weighted by vote value' : ''}. Votes cluster soon after posting, so this partly mirrors when people publish.${t.votes < 50 ? ' Small sample: treat as a rough hint.' : ''}`);
+  const small = t.votes < 50 || t.posts < MIN_SETTLED ? ' Small sample: treat as a rough hint.' : '';
+  return out + footnote(`From ${t.votes} votes on ${plural(t.posts, 'recent post')} here, each at least a day old${t.weighted ? ', weighted by vote value' : ''}. Votes cluster soon after posting, so this partly mirrors when people publish.${small}`);
 };
 
 const HINT_STYLE: Record<string, [string, string]> = {
   trending: ['#f97316', 'trending'], busy: ['#34d399', 'busy'], steady: ['#94a3b8', 'steady'], quiet: ['#64748b', 'quiet'],
 };
 
-const renderTagSection = (tags: string[]): string => {
+const renderTagSection = (tags: string[], pick: Pick): string => {
   let out = sectionHeader('Your tags · last 7 days');
   if (!tags.length) return out + muted('Add tags to see how active each one is and what posts there typically earn.');
   const rows = tags.slice(0, MAX_TAGS).map(tag => {
-    const st: Loadable<TagStats> | undefined = tagCache.peek(tag);
+    const st = feedCache.peek(feedKey(tag, pick));
     let cells: string;
     if (!st || st.state === 'loading') cells = `<span style="color:#64748b">…</span>`;
-    else if (st.state === 'error') cells = `<span style="color:#fca5a5">couldn't load</span>`;
+    else if (st.state === 'error') { scheduleRetry(); cells = `<span style="color:#fca5a5">couldn't load</span>`; }
+    else if (st.value.missing) cells = `<span style="color:#64748b">no posts yet</span>`;
     else {
-      const s = st.value, [hc, hl] = HINT_STYLE[s.hint];
+      const s = tagStats(tag, st.value.posts, st.value.at, { more: st.value.more, trending: !!trendingTags?.includes(tag) });
+      const [hc, hl] = HINT_STYLE[s.hint];
       const activity = s.capped ? `${s.count}+ in ${s.spanDays < 1 ? `${Math.max(1, Math.round(s.spanDays * 24))}h` : `${s.spanDays.toFixed(1)}d`}` : `${s.count} posts`;
       cells = `<span style="color:#cbd5e1">${activity}</span>` +
         `<span style="color:#cbd5e1;width:44px;text-align:right">${s.count ? money(s.medianPayout) : '–'}</span>` +
@@ -1725,18 +1800,6 @@ const renderTagSection = (tags: string[]): string => {
   return out + footnote(`From up to ${PAGE * FEED_PAGES} newest posts per tag. Median is paid-out plus pending payout per post.${more}`);
 };
 
-// Tag stats are fetched on a debounce, so typing a tag letter by letter does not fire a
-// request for every prefix.
-let tagFetchTimer: ReturnType<typeof setTimeout> | null = null;
-const scheduleTagFetch = (tags: string[]) => {
-  if (tagFetchTimer) clearTimeout(tagFetchTimer);
-  tagFetchTimer = setTimeout(() => {
-    tagFetchTimer = null;
-    if (activeTab !== 'insights') return;
-    for (const tag of tags.slice(0, MAX_TAGS)) tagCache.get(tag, () => loadTagStats(tag), () => renderInsights());
-  }, 900);
-};
-
 let insightsSig = '';
 function renderInsights(force = false) {
   if (activeTab !== 'insights') return;
@@ -1747,14 +1810,19 @@ function renderInsights(force = false) {
     const tags = lastInputs?.tags?.length ? lastInputs.tags : getTags();
     const author = currentAuthor();
     const pick = pickCommunity(tags, location.href);
-    // Expired or missing tag entries are (re)requested after the debounce.
-    if (tags.slice(0, MAX_TAGS).some(t => { const s = tagCache.peek(t); return !s || s.state !== 'ok' || Date.now() - s.at > CACHE_TTL_MS; }))
-      scheduleTagFetch(tags);
+    wanted = { tags, pick };
+    const keys = new Set(tags.slice(0, MAX_TAGS));
+    if (pick) keys.add(pick.tag);
+    const timingStale = !!pick && (() => {
+      const f = feedCache.peek(feedKey(pick.tag, pick));
+      return f?.state === 'ok' && !f.value.missing && timingSample(f.value).length >= MIN_SAMPLE && needsLoad(timingCache.peek(pick.tag));
+    })();
+    if (timingStale || [...keys].some(t => needsLoad(feedCache.peek(feedKey(t, pick))))) scheduleLoads();
     const html =
       `<div data-hp-insights style="font-size:9px;color:#64748b;line-height:1.5;margin-bottom:8px">Advisory only. Nothing here changes your SEO or GEO score.</div>` +
       `<div>${renderPayoutSection(author, pick?.tag ?? null)}</div>` +
       `<div style="border-top:1px solid #334155;padding-top:10px;margin-top:10px">${renderTimingSection(pick)}</div>` +
-      `<div style="border-top:1px solid #334155;padding-top:10px;margin-top:10px">${renderTagSection(tags)}</div>`;
+      `<div style="border-top:1px solid #334155;padding-top:10px;margin-top:10px">${renderTagSection(tags, pick)}</div>`;
     // The panel re-renders on every debounced keystroke; skip identical output so the
     // scroll position is kept and nothing flickers.
     if (!force && html === insightsSig && body.querySelector('[data-hp-insights]')) return;

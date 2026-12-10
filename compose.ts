@@ -1665,7 +1665,8 @@ const startTiming = (tag: string) => {
   if (sample.length >= MIN_SAMPLE) timingCache.get(tag, () => loadVoteTiming(sample), () => renderInsights());
 };
 const startLoads = () => {
-  if (activeTab !== 'insights') return;
+  // The editor may have gone (SPA navigation) during the 900ms debounce.
+  if (activeTab !== 'insights' || !document.getElementById(`${PANEL_ID}-body`)) return;
   const { tags, pick } = wanted;
   const all = new Set(tags.slice(0, MAX_TAGS));
   if (pick) all.add(pick.tag);
@@ -1797,7 +1798,7 @@ const renderTagSection = (tags: string[], pick: Pick): string => {
   }).join('');
   out += `<div style="display:flex;gap:6px;font-size:9px;color:#64748b;margin-bottom:4px"><span style="flex:1">tag</span><span>posts</span><span style="width:44px;text-align:right">median</span><span style="width:50px;text-align:right">activity</span></div>` + rows;
   const more = tags.length > MAX_TAGS ? ` Showing the first ${MAX_TAGS} tags.` : '';
-  return out + footnote(`From up to ${PAGE * FEED_PAGES} newest posts per tag. Median is paid-out plus pending payout per post.${more}`);
+  return out + footnote(`From up to ${PAGE * FEED_PAGES} newest posts per tag (more for the community/tag used for vote timing). Median is paid-out plus pending payout per post.${more}`);
 };
 
 let insightsSig = '';

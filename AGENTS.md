@@ -10,7 +10,7 @@ Chrome Extension (Manifest V3) — not a standard web app. The popup and side pa
 - `npm run dev` — Vite dev server (useful for UI work, but Chrome extension APIs require the built extension)
 - `npm run preview` — preview production build locally
 
-- `npm test` — vitest, 394 tests covering the scoring engines, URL helpers, tag scanner, the send-recipient history parsers, the exchange memo guard and memo recall, token delegation, recent token sends, the contest ranking rule, the prize structure and rollover, that the judge is wired to the prize library, the chat-session identity gate, the readability block splitter, and the compose panel's focus-keyword lifecycle (judge's stopword set, persistence across reload, auto-detect timing)
+- `npm test` — vitest, 424 tests covering the scoring engines, URL helpers, tag scanner, the send-recipient history parsers, the exchange memo guard and memo recall, token delegation, recent token sends, the contest ranking rule, the prize structure and rollover, that the judge is wired to the prize library, the chat-session identity gate, the readability block splitter, and the compose panel's focus-keyword lifecycle (judge's stopword set, persistence across reload, auto-detect timing), and the supporter dashboard (`utils/supporters.ts`: vote-history parsing, per-voter aggregation and value, reciprocity, gone-quiet detection, history paging and cap, vote-back checks)
 - `npx tsc --noEmit` — typecheck
 
 No lint or format command. No CI pipeline, so the checks above are run by hand.
@@ -235,4 +235,4 @@ A custom Vite plugin (`copy-assets`) copies `manifest.json`, `icon.svg`, `icon.p
 - `utils/urlHelpers.ts` — URL parsing and frontend-switching logic
 - `constants.ts` — Frontend configs (`FRONTENDS`), dApp listings (`DAPPS`), regex patterns
 - `types.ts` — Central TypeScript interfaces and enums
-- `components/views/` — Functional tab views: Switcher (with per-frontend copy-link, formerly the Share tab), Chat, Stats (the Pulse; scrolls with the page), Wallet (tools behind one tab strip), Trending (the Feed), Settings (collapsible SettingsGroup cards, opened from the header gear)
+- `components/views/` — Functional tab views: Switcher (with per-frontend copy-link, formerly the Share tab), Chat, Stats (the Pulse; scrolls with the page; an Activity / Supporters toggle at the top, Supporters in `components/SupportersPanel.tsx`, mounted only once opened), Wallet (tools behind one tab strip), Trending (the Feed), Settings (collapsible SettingsGroup cards, opened from the header gear)

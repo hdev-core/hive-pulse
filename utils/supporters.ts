@@ -368,14 +368,14 @@ export type VoteBackBlock = 'no-post' | 'paid-out' | 'declined' | 'already-voted
 
 /** Why a supporter's row has no vote to give. Tooltip and click-time message alike. */
 export const VOTE_BACK_BLOCK_TEXT: Record<VoteBackBlock, string> = {
-  'paid-out': 'Their latest post has already paid out',
-  'declined': 'Payout declined on their latest post',
-  'already-voted': 'You already voted their latest post',
+  'paid-out': 'No post from them in the last 7 days',
+  'declined': 'Payout declined on all their recent posts',
+  'already-voted': 'You already voted all their recent posts',
   'no-post': 'No posts yet',
 };
 
 /**
- * Decide whether the supporter's latest post can take a vote from `user`.
+ * Decide whether one of the supporter's posts can take a vote from `user`.
  *
  * Payout uses the post's own `payout_at`, falling back to created + 7 days. There is no
  * 12-hour upvote lockout to allow for: measured on chain (Dec 2026), non-dust upvotes
@@ -403,6 +403,33 @@ export function checkVoteBack(post: LatestPost | null | undefined, user: string,
     return { ok: false, reason: 'already-voted' };
   }
   return { ok: true, author: post.author, permlink: post.permlink, title: post.title };
+}
+
+/** How many of the supporter's newest posts are read: more than anyone posts in 7 days. */
+export const VOTE_BACK_LOOKBACK = 20;
+
+/**
+ * Every post of the supporter's that can still take a vote from `user` -- inside its 7-day
+ * payout window, payout not declined, not already voted -- newest first. When there is
+ * none, `reason` says why, naming the closest miss: an open post that was already voted
+ * beats one with payout declined, which beats nothing recent at all.
+ * The caller still confirms each candidate with `hasVoted`, since bridge caps active_votes.
+ */
+export function voteBackCandidates(
+  posts: (LatestPost | null | undefined)[] | null | undefined, user: string, nowMs: number,
+): { candidates: Extract<VoteBackCheck, { ok: true }>[]; reason: VoteBackBlock } {
+  // Sorted here, not trusted from bridge: a pinned post can come first whatever its age.
+  const at = (p: LatestPost) => hiveTimeToMs(p.created ?? '') || 0;
+  const checks = (posts ?? []).filter((p): p is LatestPost => !!p)
+    .sort((a, b) => at(b) - at(a))
+    .map(p => checkVoteBack(p, user, nowMs));
+  const candidates = checks.filter((c): c is Extract<VoteBackCheck, { ok: true }> => c.ok);
+  const reasons = new Set(checks.map(c => ('reason' in c ? c.reason : null)));
+  const reason: VoteBackBlock = checks.length === 0 ? 'no-post'
+    : reasons.has('already-voted') ? 'already-voted'
+    : reasons.has('declined') ? 'declined'
+    : 'paid-out';
+  return { candidates, reason };
 }
 
 export const VOTE_WEIGHT_PRESETS = [25, 50, 100] as const;
@@ -439,7 +466,7 @@ export async function runPool<T>(items: T[], limit: number, fn: (item: T) => Pro
 
 // ── vote-back pre-check ──────────────────────────────────────────────────────
 
-/** Result of the up-front check on a supporter's latest post. */
+/** Result of the up-front check on a supporter's recent posts. */
 export type Precheck = { state: 'open' } | { state: 'blocked'; reason: VoteBackBlock };
 
 /**

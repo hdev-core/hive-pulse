@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Heart, RefreshCw, Loader, Copy, Check, ThumbsUp, ChevronDown, Moon, Info } from 'lucide-react';
 import { AppSettings } from '../types';
-import { fetchSupporterHistoryPage, fetchVoteValueRate, fetchLatestPost, hasVoted } from '../utils/hiveHelpers';
+import { fetchSupporterHistoryPage, fetchVoteValueRate, fetchRecentPosts, hasVoted } from '../utils/hiveHelpers';
 import { broadcastKeychainOp, SCAM_SHIELD_BLOCKED } from '../utils/keychainHelpers';
 import {
   Supporter, SupporterReport, WindowDays, TtlCache, SUPPORTER_CACHE_TTL_MS, VOTE_WEIGHT_PRESETS,
-  loadSupporterReport, supporterCacheKey, coveredDays, checkVoteBack, buildVoteOp, buildShareText,
+  loadSupporterReport, supporterCacheKey, coveredDays, voteBackCandidates, VOTE_BACK_LOOKBACK, buildVoteOp, buildShareText,
   runPool, VOTE_BACK_BLOCK_TEXT, precheckKey, precheckTodo, precheckTtl, blockedLabel, type Precheck,
 } from '../utils/supporters';
 
@@ -49,7 +49,7 @@ const inFlight = new Set<string>();
 
 // Up-front "is there anything to vote on" result per voter|supporter, so a row whose vote
 // would be lost (paid out, payout declined, already voted, no post) is disabled before the
-// tap. Advisory only: the click-time checkVoteBack + hasVoted stays the authority.
+// tap. Advisory only: the click-time voteBackCandidates + hasVoted stays the authority.
 // Keyed voter|supporter, so a result can never be shown for the wrong account after a
 // switch; the post's state does not depend on the 30/90 window. Open rows keep 10 minutes,
 // blocked rows 2 (precheckTtl). Only RESULTS are shared across mounts; what is pending is
@@ -133,7 +133,7 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
   };
 
   const handleVoteBack = async (s: Supporter) => {
-    // `who` is the supporter's account: it is what fetchLatestPost reads and what the row
+    // `who` is the supporter's account: it is what fetchRecentPosts reads and what the row
     // state is keyed by. The in-flight key adds the voter so it survives an account switch.
     const who = s.account;
     const flightKey = `${username}|${who}`;
@@ -144,18 +144,21 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
       if (userRef.current !== forUser) return;
       setVotes(prev => ({ ...prev, [who]: v }));
     };
-    setRow({ state: 'working', msg: 'Finding their latest post…' });
+    setRow({ state: 'working', msg: 'Finding a post you have not voted…' });
     try {
       const nodes = settingsRef.current;
-      const post = await fetchLatestPost(who, forUser, nodes);
-      let check = checkVoteBack(post, forUser, Date.now());
-      // bridge caps active_votes, so confirm against consensus state before signing.
-      if (!('reason' in check) && await hasVoted(check.author, check.permlink, forUser, nodes)) {
-        check = { ok: false, reason: 'already-voted' };
+      const posts = await fetchRecentPosts(who, forUser, nodes, VOTE_BACK_LOOKBACK);
+      const { candidates, reason } = voteBackCandidates(posts, forUser, Date.now());
+      // bridge caps active_votes, so confirm each candidate against consensus state, newest
+      // first, and take the first one the user has not voted.
+      let check: (typeof candidates)[number] | null = null;
+      for (const c of candidates) {
+        if (!(await hasVoted(c.author, c.permlink, forUser, nodes))) { check = c; break; }
       }
-      if ('reason' in check) {
-        setRow({ state: 'skip', msg: `${VOTE_BACK_BLOCK_TEXT[check.reason]}.` });
-        recordPrecheck(forUser, who, { state: 'blocked', reason: check.reason });
+      if (!check) {
+        const why = candidates.length ? 'already-voted' : reason;
+        setRow({ state: 'skip', msg: `${VOTE_BACK_BLOCK_TEXT[why]}.` });
+        recordPrecheck(forUser, who, { state: 'blocked', reason: why });
         return;
       }
       setRow({ state: 'working', msg: 'Confirm in Keychain…' });
@@ -166,7 +169,9 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
       const r = await broadcastKeychainOp(forUser, [op], 'Posting');
       if (!r.success) { setRow({ state: 'error', msg: friendlyKeychainError(r.error) }); return; }
       setRow({ state: 'done', msg: `Voted ${weight}% on “${(check.title || check.permlink).slice(0, 40)}”` });
-      recordPrecheck(forUser, who, { state: 'blocked', reason: 'already-voted' });
+      // They may have other open posts, so the pre-check is not pinned to "Voted": it is
+      // dropped and re-read on the next mount. This row shows the "done" state meanwhile.
+      precheckCache.delete(precheckKey(forUser, who));
       if (userRef.current !== forUser) return;
       const bump = (x: Supporter) => x.account === who ? { ...x, votedBack: x.votedBack + 1 } : x;
       setReport(prev => prev && { ...prev, supporters: prev.supporters.map(bump), goneQuiet: prev.goneQuiet.map(bump) });
@@ -204,7 +209,7 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
     : [];
   const visibleKey = visibleAccounts.join(',');
 
-  // Lazily pre-check each visible row's latest post: one bridge.get_account_posts per row,
+  // Lazily pre-check each visible row's recent posts: one bridge.get_account_posts per row,
   // at most PRECHECK_CONCURRENCY at a time, cached per voter|supporter for ten minutes.
   useEffect(() => {
     const forUser = username;
@@ -216,9 +221,9 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
     runPool(todo, PRECHECK_CONCURRENCY, async who => {
       const k = precheckKey(forUser, who);
       try {
-        const post = await fetchLatestPost(who, forUser, settingsRef.current);
-        const check = checkVoteBack(post, forUser, Date.now());
-        const p: Precheck = 'reason' in check ? { state: 'blocked', reason: check.reason } : { state: 'open' };
+        const posts = await fetchRecentPosts(who, forUser, settingsRef.current, VOTE_BACK_LOOKBACK);
+        const { candidates, reason } = voteBackCandidates(posts, forUser, Date.now());
+        const p: Precheck = candidates.length ? { state: 'open' } : { state: 'blocked', reason };
         precheckCache.set(k, p, Date.now(), precheckTtl(p));
       } catch {
         precheckFailed.current.add(k);
@@ -279,7 +284,7 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
               <button
                 onClick={() => handleVoteBack(s)}
                 disabled={checking || v?.state === 'working' || v?.state === 'done'}
-                title={checking ? 'Checking their latest post…' : `Upvote @${s.account}'s latest post at ${weight}%`}
+                title={checking ? 'Checking their recent posts…' : `Upvote @${s.account}'s newest post from the last 7 days that you have not voted, at ${weight}%`}
                 className={`shrink-0 flex items-center gap-1 px-2 py-1 text-[10px] font-semibold rounded-md border transition-colors disabled:cursor-default ${
                   v?.state === 'done'
                     ? 'border-emerald-200 bg-emerald-50 text-emerald-600'

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   parseVoteOps, rshareRate, latestVotes, aggregateSupporters, collectWindow, loadSupporterReport,
-  checkVoteBack, buildVoteOp, buildShareText, TtlCache, supporterCacheKey, coveredDays, hiveTimeToMs,
+  checkVoteBack, voteBackCandidates, buildVoteOp, buildShareText, TtlCache, supporterCacheKey, coveredDays, hiveTimeToMs,
   runPool, VOTE_BACK_BLOCK_TEXT, precheckTodo, precheckKey, precheckTtl, blockedLabel, PRECHECK_BLOCKED_TTL_MS, type Precheck,
   SUPPORTER_FILTER_LOW, SUPPORTER_FILTER_HIGH, DAY_MS, type VoteEvent,
 } from './supporters';
@@ -252,6 +252,29 @@ describe('vote back', () => {
     active_votes: [{ voter: 'bob', rshares: 100 }], ...over,
   });
 
+  describe('voteBackCandidates (look back through the last 7 days)', () => {
+    const at = (days: number, permlink: string, over: Record<string, unknown> = {}) =>
+      post({ permlink, created: iso(NOW - days * DAY_MS), ...over });
+    const voted = { active_votes: [{ voter: 'me', rshares: 5 }] };
+    it('takes the newest open post the user has not voted, skipping voted newer ones', () => {
+      const r = voteBackCandidates([at(0.5, 'newest', voted), at(2, 'mid'), at(4, 'old')], 'me', NOW);
+      expect(r.candidates.map(c => c.permlink)).toEqual(['mid', 'old']);
+    });
+    it('sorts by created itself (a pinned old post can come first from bridge)', () => {
+      const r = voteBackCandidates([at(5, 'pinned'), at(1, 'new')], 'me', NOW);
+      expect(r.candidates.map(c => c.permlink)).toEqual(['new', 'pinned']);
+    });
+    it('ignores posts past their 7-day payout window and payout-declined posts', () => {
+      const r = voteBackCandidates([at(1, 'declined', { max_accepted_payout: '0.000 HBD' }), at(8, 'paid')], 'me', NOW);
+      expect(r).toEqual({ candidates: [], reason: 'declined' });
+    });
+    it('names the closest miss: already-voted, then declined, then nothing recent, then no posts', () => {
+      expect(voteBackCandidates([at(1, 'a', voted), at(2, 'b', { max_accepted_payout: '0.000 HBD' })], 'me', NOW).reason).toBe('already-voted');
+      expect(voteBackCandidates([at(9, 'a'), at(20, 'b')], 'me', NOW).reason).toBe('paid-out');
+      expect(voteBackCandidates([], 'me', NOW).reason).toBe('no-post');
+      expect(voteBackCandidates(null, 'me', NOW).reason).toBe('no-post');
+    });
+  });
   it('accepts a fresh post the user has not voted', () => {
     expect(checkVoteBack(post(), 'me', NOW)).toEqual({ ok: true, author: 'alice', permlink: 'my-post', title: 'Hello' });
   });
@@ -292,7 +315,7 @@ describe('vote back', () => {
     });
     it('has user-facing text for every reason', () => {
       expect(Object.keys(VOTE_BACK_BLOCK_TEXT).sort()).toEqual(['already-voted', 'declined', 'no-post', 'paid-out']);
-      expect(VOTE_BACK_BLOCK_TEXT['paid-out']).toBe('Their latest post has already paid out');
+      expect(VOTE_BACK_BLOCK_TEXT['paid-out']).toBe('No post from them in the last 7 days');
     });
   });
 

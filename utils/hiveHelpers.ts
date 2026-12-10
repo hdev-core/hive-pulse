@@ -1485,19 +1485,21 @@ export const fetchVoteValueRate = async (settings?: NodeSettings): Promise<numbe
 };
 
 /** `account`'s newest top-level post (bridge, sort 'posts'), or null when they have none. */
-export const fetchLatestPost = async (
+/** The account's newest root posts (not reblogs), up to `limit` (bridge's maximum is 20). */
+export const fetchRecentPosts = async (
   account: string,
   observer: string,
   settings?: NodeSettings,
-): Promise<LatestPost | null> => {
+  limit = 20,
+): Promise<LatestPost[]> => {
   const { primary, fallback, autoSwitch } = getHiveNodes(settings);
   const data = await rpcFetchWithFallback(
     { jsonrpc: '2.0', method: 'bridge.get_account_posts',
-      params: { sort: 'posts', account, limit: 1, observer }, id: 1 },
+      params: { sort: 'posts', account, limit, observer }, id: 1 },
     primary, fallback, autoSwitch
   );
-  if (data?.error) throw new Error(data.error.message || 'Could not read their latest post');
-  return Array.isArray(data?.result) && data.result[0] ? data.result[0] : null;
+  if (data?.error) throw new Error(data.error.message || 'Could not read their recent posts');
+  return Array.isArray(data?.result) ? data.result : [];
 };
 
 /**

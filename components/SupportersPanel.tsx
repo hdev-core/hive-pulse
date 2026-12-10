@@ -225,7 +225,10 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
             <div className="bg-rose-500 rounded-lg p-1.5">
               <Heart size={13} className="text-white" />
             </div>
-            <h3 className="text-sm font-bold text-slate-800">Top supporters</h3>
+            <div>
+              <h3 className="text-sm font-bold text-slate-800">Top supporters</h3>
+              <p className="text-[10px] text-slate-400">Who upvoted your posts and comments</p>
+            </div>
           </div>
           <div className="flex items-center gap-1">
             <div className="flex rounded-lg border border-slate-200 overflow-hidden text-[10px] font-semibold">

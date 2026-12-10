@@ -204,7 +204,7 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
           >
             {v?.state === 'working' ? <Loader size={11} className="animate-spin" />
               : v?.state === 'done' ? <Check size={11} /> : <ThumbsUp size={11} />}
-            {v?.state === 'done' ? 'Voted' : 'Vote back'}
+            {v?.state === 'done' ? 'Voted' : `Vote back ${weight}%`}
           </button>
         </div>
         {v && (
@@ -270,7 +270,7 @@ export const SupportersPanel: React.FC<SupportersPanelProps> = ({ username, sett
               ))}
             </div>
             <div className="flex items-center gap-1" title="Weight used by Vote back">
-              <span>Vote weight</span>
+              <span>Vote back at</span>
               {VOTE_WEIGHT_PRESETS.map(p => (
                 <button
                   key={p}

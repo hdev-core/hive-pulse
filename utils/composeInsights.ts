@@ -401,6 +401,8 @@ export const publishSpanHours = (posts: InsightPost[]): number => {
 /**
  * Which settled posts to time votes on, spread across the UTC hour they were PUBLISHED:
  * one per publish hour, newest first within each hour, round after round until `n`.
+ * Within a round the hours are taken newest post first, not 00 to 23: walking a fixed
+ * clock order with n < 24 always dropped 20:00-23:00.
  * Votes cluster soon after posting, so the newest `n` alone mirror when that batch went
  * up: in #actifit (about 100 posts a day) the 12 newest settled posts were all published
  * within 90 minutes, and the "best window" moved every time the panel was opened.
@@ -410,10 +412,12 @@ export const pickTimingSample = (posts: InsightPost[], now: number, n = 20): Ins
   const byHour: InsightPost[][] = Array.from({ length: 24 }, () => []);
   for (const p of settledPosts(posts, now)) byHour[new Date(parseHiveTime(p.created)).getUTCHours()].push(p);
   const out: InsightPost[] = [];
+  const newest = (a: InsightPost, b: InsightPost) => parseHiveTime(b.created) - parseHiveTime(a.created);
   for (let round = 0; out.length < n && byHour.some(b => b.length > round); round++) {
-    for (const b of byHour) if (round < b.length && out.length < n) out.push(b[round]);
+    const layer = byHour.filter(b => b.length > round).map(b => b[round]).sort(newest);
+    out.push(...layer.slice(0, n - out.length));
   }
-  return out.sort((a, b) => parseHiveTime(b.created) - parseHiveTime(a.created));
+  return out.sort(newest);
 };
 
 /** Run `fn` over `items` with at most `limit` in flight; results keep input order. */

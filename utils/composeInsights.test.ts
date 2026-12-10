@@ -376,10 +376,16 @@ describe('pickTimingSample', () => {
     expect(s).toHaveLength(20);
     const hours = new Set(s.map(x => x.created.slice(11, 13)));
     expect(hours.size).toBe(20); // one per publish hour, not 20 from the burst
-    expect(publishSpanHours(s)).toBeGreaterThan(20);
+    expect(publishSpanHours(s)).toBeGreaterThan(18); // the burst alone spans 1.5h
     // newest first
     const t = s.map(x => Date.parse(x.created + 'Z'));
     expect([...t].sort((a, b) => b - a)).toEqual(t);
+  });
+  it('does not always drop the same clock hours when there are more hours than slots', () => {
+    // One post per hour for a day, newest at 23:00 (now 12:00, so 37h ago = 23:00).
+    const day = Array.from({ length: 24 }, (_, i) => p(37 + i));
+    const hours = new Set(pickTimingSample(day, now, 20).map(x => x.created.slice(11, 13)));
+    for (const h of ['20', '21', '22', '23']) expect(hours.has(h)).toBe(true);
   });
   it('takes a second post from an hour only after every hour has given one', () => {
     const posts = [p(29.8), p(29.9), p(30), p(40)]; // three at 06:xx, one at 20:00

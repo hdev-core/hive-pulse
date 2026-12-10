@@ -379,18 +379,41 @@ export const fetchPaged = async (
 };
 
 /**
- * Which posts to time votes on: settled ones only (at least SETTLE_HOURS old), newest
- * first, pinned posts skipped. A post under a day old is still collecting its votes, and
- * timing those skews the curve toward whatever hour it is now (measured on LeoFinance: the
- * 20 newest posts were all under 12 hours old and put 30% of the vote value at 01:00 UTC).
- * May return fewer than `n`, or none; the caller decides whether that is enough to show.
+ * Settled root posts (at least SETTLE_HOURS old), newest first, pinned posts skipped. A post
+ * under a day old is still collecting its votes, and timing those skews the curve toward
+ * whatever hour it is now (measured on LeoFinance: the 20 newest posts were all under 12
+ * hours old and put 30% of the vote value at 01:00 UTC).
  */
-export const pickTimingSample = (posts: InsightPost[], now: number, n = 20): InsightPost[] => {
+export const settledPosts = (posts: InsightPost[], now: number): InsightPost[] => {
   const cut = now - SETTLE_HOURS * 3600000;
   return posts
     .filter(p => (p.depth ?? 0) === 0 && !p.stats?.is_pinned && p.author && p.permlink && parseHiveTime(p.created) <= cut)
-    .sort((a, b) => parseHiveTime(b.created) - parseHiveTime(a.created))
-    .slice(0, n);
+    .sort((a, b) => parseHiveTime(b.created) - parseHiveTime(a.created));
+};
+
+/** Hours between the newest and oldest publish time of `posts` (any order). */
+export const publishSpanHours = (posts: InsightPost[]): number => {
+  if (posts.length < 2) return 0;
+  const ts = posts.map(p => parseHiveTime(p.created));
+  return (Math.max(...ts) - Math.min(...ts)) / 3600000;
+};
+
+/**
+ * Which settled posts to time votes on, spread across the UTC hour they were PUBLISHED:
+ * one per publish hour, newest first within each hour, round after round until `n`.
+ * Votes cluster soon after posting, so the newest `n` alone mirror when that batch went
+ * up: in #actifit (about 100 posts a day) the 12 newest settled posts were all published
+ * within 90 minutes, and the "best window" moved every time the panel was opened.
+ * May return fewer than `n`, or none; the caller decides whether that is enough to show.
+ */
+export const pickTimingSample = (posts: InsightPost[], now: number, n = 20): InsightPost[] => {
+  const byHour: InsightPost[][] = Array.from({ length: 24 }, () => []);
+  for (const p of settledPosts(posts, now)) byHour[new Date(parseHiveTime(p.created)).getUTCHours()].push(p);
+  const out: InsightPost[] = [];
+  for (let round = 0; out.length < n && byHour.some(b => b.length > round); round++) {
+    for (const b of byHour) if (round < b.length && out.length < n) out.push(b[round]);
+  }
+  return out.sort((a, b) => parseHiveTime(b.created) - parseHiveTime(a.created));
 };
 
 /** Run `fn` over `items` with at most `limit` in flight; results keep input order. */

@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import {
   parseAsset, postPayout, parseHiveTime, percentile, median, ownRootPosts, payoutRange,
   hourBuckets, bestWindow, formatWindow, utcOffsetLabel, tagStats, pickCommunity,
-  authorFromPath, mapLimit, summarizeVotes, timingHeadline, windowsOverlap, createLoadCache, fetchPaged, pickTimingSample, isMissingTagError, MIN_SAMPLE, type InsightPost,
+  authorFromPath, mapLimit, summarizeVotes, timingHeadline, windowsOverlap, createLoadCache, fetchPaged, pickTimingSample, publishSpanHours, isMissingTagError, MIN_SAMPLE, type InsightPost,
 } from './composeInsights';
 
 const composeSrc = readFileSync(resolve(__dirname, '../compose.ts'), 'utf8').split('\r\n').join('\n');
@@ -367,7 +367,24 @@ describe('pickTimingSample', () => {
   it('takes settled posts only, newest first', () => {
     const posts = [p(1), p(5), p(20), p(30), p(50), p(100)];
     expect(pickTimingSample(posts, now, 4).map(x => x.permlink)).toEqual(['h30', 'h50', 'h100']);
-    expect(pickTimingSample(posts, now, 2).map(x => x.permlink)).toEqual(['h30', 'h50']);
+  });
+  it('spreads the sample across publish hours instead of taking the newest batch', () => {
+    // A busy tag: 30 posts published within 90 minutes (newest), then 1 per hour across a day.
+    const burst = Array.from({ length: 30 }, (_, i) => p(25 + i * 0.05));
+    const day = Array.from({ length: 24 }, (_, i) => p(28 + i));
+    const s = pickTimingSample([...burst, ...day], now, 20);
+    expect(s).toHaveLength(20);
+    const hours = new Set(s.map(x => x.created.slice(11, 13)));
+    expect(hours.size).toBe(20); // one per publish hour, not 20 from the burst
+    expect(publishSpanHours(s)).toBeGreaterThan(20);
+    // newest first
+    const t = s.map(x => Date.parse(x.created + 'Z'));
+    expect([...t].sort((a, b) => b - a)).toEqual(t);
+  });
+  it('takes a second post from an hour only after every hour has given one', () => {
+    const posts = [p(29.8), p(29.9), p(30), p(40)]; // three at 06:xx, one at 20:00
+    expect(pickTimingSample(posts, now, 2).map(x => x.permlink).sort()).toEqual(["h29.8", "h40"]);
+    expect(pickTimingSample(posts, now, 3)).toHaveLength(3);
   });
   it('returns nothing when no post has settled (a busy tag whose feed spans hours)', () => {
     expect(pickTimingSample([p(0.5), p(3), p(11.7)], now)).toEqual([]);

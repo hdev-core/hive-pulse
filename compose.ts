@@ -4,7 +4,7 @@ import { createKeywordSession } from './utils/focusKeyword';
 // Insights tab (advisory, never scored): the pure data logic lives in utils so it can be tested.
 import {
   payoutRange, summarizeVotes, timingHeadline, tagStats, pickCommunity,
-  authorFromPath, mapLimit, createLoadCache, fetchPaged, pickTimingSample, isMissingTagError,
+  authorFromPath, mapLimit, createLoadCache, fetchPaged, pickTimingSample, settledPosts, publishSpanHours, isMissingTagError,
   parseHiveTime, MIN_SAMPLE, CACHE_TTL_MS, SETTLE_HOURS,
   type PayoutRange, type InsightPost, type VoteLike, type VoteSummary, type BestWindow, type Loadable,
 } from './utils/composeInsights';
@@ -1573,16 +1573,21 @@ const AUTHOR_POSTS = 20;      // the author's recent root posts
 const PAGE = 20;              // bridge.get_ranked_posts refuses a limit above 20
 const FEED_PAGES = 3;         // a tag's feed: at most 60 newest posts (3 requests)
 // The timing tag/community may walk further, because in a busy tag 60 posts span only
-// hours (measured: #hive 11.7h, #photography 8.1h) and none of them has settled yet.
-const DEEP_PAGES = 8;
+// hours (measured: #hive 11.7h, #photography 8.1h) and none of them has settled yet. It
+// walks until the settled posts cover a full day of publishing, so the sample can be
+// spread across publish hours: #actifit needs 10 pages (~1.5 MB). #photography would need
+// 15 (~4.5 MB); the cap stops it short and the footnote then names the hours covered.
+const DEEP_PAGES = 12;
 const MIN_SETTLED = 10;       // settled posts wanted before the deep walk stops early
+const FULL_DAY_HOURS = 24;    // publish span the deep walk aims for
+const NARROW_HOURS = 20;      // a timed sample spanning less than this is called out
 const TIMED_POSTS = 20;       // posts whose votes are timed: one get_active_votes each
 const MAX_TAGS = 6;
 const ERROR_RETRY_MS = 61000; // just past createLoadCache's 60s error TTL
 
 /** One tag's newest-first feed. Read once and shared by the timing and tag sections. */
 interface Feed { posts: InsightPost[]; more: boolean; missing: boolean; at: number }
-interface VoteTiming extends VoteSummary { posts: number }
+interface VoteTiming extends VoteSummary { posts: number; spanHours: number; from: number; to: number }
 
 const authorCache = createLoadCache<InsightPost[]>();
 const feedCache = createLoadCache<Feed>();
@@ -1629,7 +1634,11 @@ const loadFeed = async (tag: string, deep: boolean): Promise<Feed | null> => {
     return Array.isArray(r) ? r : null;
   }, {
     pageSize: PAGE, maxPages: deep ? DEEP_PAGES : FEED_PAGES, stopBefore: now - 7 * 86400000,
-    enough: deep ? (posts, pages) => pages >= FEED_PAGES && pickTimingSample(posts, now, MIN_SETTLED).length >= MIN_SETTLED : undefined,
+    enough: deep ? (posts, pages) => {
+      if (pages < FEED_PAGES) return false;
+      const settled = settledPosts(posts, now);
+      return settled.length >= MIN_SETTLED && publishSpanHours(settled) >= FULL_DAY_HOURS;
+    } : undefined,
   });
   if (!res) return missing ? { posts: [], more: false, missing: true, at: now } : null;
   return { ...res, missing: false, at: now };
@@ -1643,7 +1652,8 @@ const loadVoteTiming = async (sample: InsightPost[]): Promise<VoteTiming | null>
     return [] as VoteLike[];
   });
   if (sample.length && !ok) return null;
-  return { ...summarizeVotes(lists.flat()), posts: ok };
+  const ts = sample.map(p => parseHiveTime(p.created));
+  return { ...summarizeVotes(lists.flat()), posts: ok, spanHours: publishSpanHours(sample), from: Math.min(...ts), to: Math.max(...ts) };
 };
 
 const timingSample = (f: Feed) => pickTimingSample(f.posts, f.at, TIMED_POSTS);
@@ -1778,7 +1788,13 @@ const renderTimingSection = (pick: Pick): string => {
     ${h.lines.map((l, i) => `<div style="font-size:${i ? 10 : 11}px;color:${i ? '#94a3b8' : '#e2e8f0'};line-height:1.5">${esc(l)}</div>`).join('')}
     ${h.curator ? `<div style="font-size:10px;color:#fbbf24;line-height:1.5;margin-top:3px">${esc(h.curator)}</div>` : ''}`;
   const small = t.votes < 50 || t.posts < MIN_SETTLED ? ' Small sample: treat as a rough hint.' : '';
-  return out + footnote(`From ${t.votes} votes on ${plural(t.posts, 'recent post')} here, each at least a day old${t.weighted ? ', weighted by vote value' : ''}. Votes cluster soon after posting, so this partly mirrors when people publish.${small}`);
+  // Votes cluster soon after posting. A sample spread over a day of publish hours cancels
+  // that out; a narrow one cannot, so say which hours it covers.
+  const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16);
+  const spread = t.spanHours < NARROW_HOURS
+    ? ` Busy here: only posts published ${hhmm(t.from)}–${hhmm(t.to)} UTC were read, and votes cluster soon after posting, so this mostly mirrors when those went up.`
+    : ' Posts are spread across the hours they were published, so this is not just when people post.';
+  return out + footnote(`From ${t.votes} votes on ${plural(t.posts, 'recent post')} here, each at least a day old${t.weighted ? ', weighted by vote value' : ''}.${spread}${small}`);
 };
 
 const HINT_STYLE: Record<string, [string, string]> = {

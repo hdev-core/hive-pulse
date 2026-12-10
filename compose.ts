@@ -1,6 +1,12 @@
 import { BAR_MAX, BAR_TICKS, barFillPct, barTickPos } from './utils/wordBar';
 import { scanChipTags, chipLabel, CHIP_CLOSE_SEL } from './utils/tagScan';
 import { createKeywordSession } from './utils/focusKeyword';
+// Insights tab (advisory, never scored): the pure data logic lives in utils so it can be tested.
+import {
+  payoutRange, hourBuckets, bestWindow, formatWindow, utcOffsetLabel, tagStats, pickCommunity,
+  authorFromPath, mapLimit, createLoadCache, fetchPaged, pickTimingSample, MIN_SAMPLE, CACHE_TTL_MS,
+  type PayoutRange, type TagStats, type InsightPost, type VoteLike, type Loadable,
+} from './utils/composeInsights';
 // The stopword set is the JUDGE's, imported rather than copied. It decides whether a focus
 // keyword scores 35 or 0, so a panel copy that drifted from the judge's would promise
 // points the contest refuses — the bug in issue #19. Only this constant is used; the rest
@@ -1131,7 +1137,7 @@ const gradeInfo  = (g: number)   =>
             { label: 'Dense',       color: '#f87171' };
 
 // ── Panel shell ──────────────────────────────────────────────────────────────
-let activeTab: 'seo' | 'geo' = 'seo';
+let activeTab: 'seo' | 'geo' | 'insights' = 'seo';
 let openInfo: string | null = null;
 // Last render args so tab/info clicks can re-render without recomputing
 let lastArgs: { a: Analysis; kw: string; auto: boolean; onKw: (k: string) => void } | null = null;
@@ -1142,7 +1148,7 @@ let kwSuggestions: KwSuggestion[] | null = null;   // non-null while the shortli
 const rerender = () => { if (lastArgs) renderPanel(lastArgs.a, lastArgs.kw, lastArgs.auto, lastArgs.onKw); };
 
 const styleTabs = () => {
-  (['seo', 'geo'] as const).forEach(tab => {
+  (['seo', 'geo', 'insights'] as const).forEach(tab => {
     const el = document.getElementById(`${PANEL_ID}-tab-${tab}`);
     if (!el) return;
     const on = activeTab === tab;
@@ -1201,7 +1207,7 @@ const createPanel = (): HTMLElement => {
   const tabs = document.createElement('div');
   tabs.id = `${PANEL_ID}-tabs`;
   Object.assign(tabs.style, { display: 'flex', flex: '0 0 auto', borderBottom: '1px solid #334155' });
-  const mkTab = (id: 'seo' | 'geo', label: string) => {
+  const mkTab = (id: 'seo' | 'geo' | 'insights', label: string) => {
     const b = document.createElement('div');
     b.id = `${PANEL_ID}-tab-${id}`;
     b.textContent = label;
@@ -1209,11 +1215,20 @@ const createPanel = (): HTMLElement => {
       flex: '1', textAlign: 'center', padding: '9px 4px', cursor: 'pointer',
       fontSize: '11px', letterSpacing: '.02em',
     });
-    b.addEventListener('click', () => { activeTab = id; openInfo = null; styleTabs(); rerender(); });
+    b.addEventListener('click', () => {
+      const from = activeTab;
+      activeTab = id; openInfo = null; styleTabs();
+      // Insights renders from its own state; the SEO/GEO tabs re-render from the last
+      // analysis exactly as before, or fall back to the idle hint when there is none yet.
+      if (id === 'insights') renderInsights(true);
+      else if (lastArgs) rerender();
+      else if (from === 'insights') showIdle();
+    });
     return b;
   };
   tabs.appendChild(mkTab('seo', '📊 SEO'));
   tabs.appendChild(mkTab('geo', '🤖 AI / GEO'));
+  tabs.appendChild(mkTab('insights', '📈 Insights'));
   wrap.appendChild(tabs);
 
   // Scroll body
@@ -1544,9 +1559,218 @@ const renderGeoTab = (body: HTMLElement, a: Analysis) => {
   body.appendChild(note);
 };
 
+// ── Insights tab (publish-time intelligence) ─────────────────────────────────
+// ADVISORY ONLY. Nothing here reads or writes the analysis, and nothing in analyze() or
+// the judge's engine reads this: the SEO/GEO score is identical with or without it.
+// Nothing is fetched until the tab is opened; every result is cached in memory for
+// ten minutes (per author, per community, per tag) and each section fails on its own.
+const AUTHOR_POSTS = 20;      // the author's recent root posts
+const PAGE = 20;              // bridge.get_ranked_posts refuses a limit above 20
+const TIMED_POSTS = 20;       // posts whose votes are timed: one get_active_votes each
+const FEED_PAGES = 3;         // so at most 60 newest posts (3 requests) per feed read
+const MAX_TAGS = 6;
+
+interface VoteTiming { buckets: number[]; weighted: boolean; votes: number; posts: number; title: string }
+
+const authorCache = createLoadCache<InsightPost[]>();
+const timingCache = createLoadCache<VoteTiming>();
+const tagCache = createLoadCache<TagStats>();
+
+// Who is writing: the editor URL when it names the author (Ecency edit, PeakD /e/@user),
+// else the active HivePulse account. Read once, then kept live.
+let storedAuthor: string | null | undefined; // undefined = not read yet
+let authorReadStarted = false;
+const readStoredAuthor = () => {
+  if (authorReadStarted) return;
+  authorReadStarted = true;
+  const pick = (r: any): string | null => {
+    const u = r?.savedAccounts?.activeUsername || r?.settings?.rcUser || null;
+    return typeof u === 'string' && /^[a-z0-9][a-z0-9.-]{1,15}$/.test(u) ? u : null;
+  };
+  const read = () => chrome.storage.local.get(['savedAccounts', 'settings'], (r: any) => { storedAuthor = pick(r); renderInsights(); });
+  try {
+    read();
+    chrome.storage.onChanged.addListener((changes: any, area: string) => {
+      if (area === 'local' && (changes.savedAccounts || changes.settings)) read();
+    });
+  } catch { storedAuthor = null; }
+};
+const currentAuthor = (): string | null => authorFromPath(location.pathname) || storedAuthor || null;
+
+const loadAuthorPosts = async (author: string): Promise<InsightPost[] | null> => {
+  const r = await rpc('bridge.get_account_posts', { sort: 'posts', account: author, limit: AUTHOR_POSTS });
+  return Array.isArray(r) ? r : null;
+};
+
+// Newest-first feed for a tag or community, paged until it reaches `days` back or the cap.
+const readFeed = (tag: string, days: number, now: number) =>
+  fetchPaged(async (start) => {
+    const r = await rpc('bridge.get_ranked_posts', {
+      sort: 'created', tag, limit: PAGE, ...(start ? { start_author: start.author, start_permlink: start.permlink } : {}),
+    });
+    return Array.isArray(r) ? r : null;
+  }, { pageSize: PAGE, maxPages: FEED_PAGES, stopBefore: now - days * 86400000 });
+
+const loadVoteTiming = async (tag: string): Promise<VoteTiming | null> => {
+  const now = Date.now();
+  // Two days back gives settled (24h+) posts to time even in a busy community.
+  const feed = await readFeed(tag, 2, now);
+  if (!feed) return null;
+  const posts: any[] = pickTimingSample(feed.posts, now, TIMED_POSTS);
+  let ok = 0;
+  const lists = await mapLimit(posts, 4, async (p: any) => {
+    const v = await rpc('condenser_api.get_active_votes', [p.author, p.permlink]);
+    if (Array.isArray(v)) { ok++; return v as VoteLike[]; }
+    return [] as VoteLike[];
+  });
+  if (posts.length && !ok) return null;
+  const h = hourBuckets(lists.flat());
+  const title = ((feed.posts as any[]).find(p => p.community_title)?.community_title as string) || '';
+  return { ...h, posts: ok, title };
+};
+
+const loadTagStats = async (tag: string): Promise<TagStats | null> => {
+  const now = Date.now();
+  const res = await readFeed(tag, 7, now);
+  if (!res) return null;
+  return tagStats(tag, res.posts, now, { more: res.more, trending: !!trendingTags?.includes(tag) });
+};
+
+const money = (n: number) => !Number.isFinite(n) ? '–' : n >= 100 ? `$${Math.round(n)}` : `$${n.toFixed(2)}`;
+const muted = (html: string) => `<div style="font-size:10px;color:#94a3b8;line-height:1.5">${html}</div>`;
+const footnote = (html: string) => `<div style="font-size:9px;color:#64748b;line-height:1.5;margin-top:6px">${html}</div>`;
+const failed = (what: string) => `<div style="font-size:10px;color:#fca5a5;line-height:1.5">Couldn't load ${what}. It will retry shortly.</div>`;
+
+const renderPayoutSection = (author: string | null, community: string | null): string => {
+  let out = sectionHeader(`Expected payout${author ? ` · @${esc(author)}` : ''}`);
+  if (!author) {
+    if (storedAuthor === undefined) return out + muted('Looking up your account…');
+    return out + muted('Open HivePulse and pick your account to see your payout range.');
+  }
+  const st = authorCache.get(author, () => loadAuthorPosts(author), () => renderInsights());
+  if (st.state === 'loading') return out + muted('Loading your recent posts…');
+  if (st.state === 'error') return out + failed('your recent posts');
+  const r: PayoutRange = payoutRange(st.value, author, community || undefined);
+  if (r.tooSmall) {
+    return out + muted(r.n
+      ? `Only ${r.n} recent root post${r.n === 1 ? '' : 's'} found. A range needs at least ${MIN_SAMPLE}, so none is shown.`
+      : `No recent root posts found for @${esc(author)}, so there is no range to show yet.`);
+  }
+  out += `<div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:4px">
+      <span style="font-size:18px;font-weight:700;color:#e2e8f0">${money(r.p25)} – ${money(r.p75)}</span>
+      <span style="font-size:10px;color:#94a3b8">median <strong style="color:#cbd5e1">${money(r.median)}</strong></span>
+    </div>` +
+    muted(`Your typical post (middle half) over your last ${r.n} root posts.`);
+  if (r.community && community) {
+    out += `<div style="font-size:10px;color:#cbd5e1;margin-top:5px">In ${esc(community)}: median <strong>${money(r.community.median)}</strong>` +
+      ` <span style="color:#64748b">(${r.community.n} post${r.community.n === 1 ? '' : 's'})</span></div>`;
+  }
+  return out + footnote(`An estimate from your past posts, not a prediction. Paid-out plus pending payouts in HBD value; reblogs and payout-declined posts excluded.`);
+};
+
+const renderTimingSection = (pick: { tag: string; isCommunity: boolean } | null): string => {
+  if (!pick) return sectionHeader('When votes land') + muted('Add a community or tag to see when votes land on recent posts there.');
+  const st = timingCache.get(pick.tag, () => loadVoteTiming(pick.tag), () => renderInsights());
+  const where = (st.state === 'ok' && st.value.title) ? `${esc(st.value.title)} <span style="color:#64748b">(${esc(pick.tag)})</span>` : esc(pick.tag);
+  let out = sectionHeader(`When votes land · ${pick.isCommunity ? 'community' : 'tag'}`) +
+    `<div style="font-size:10px;color:#cbd5e1;margin:-3px 0 7px">${where}</div>`;
+  if (st.state === 'loading') return out + muted('Reading votes on recent posts…');
+  if (st.state === 'error') return out + failed('recent votes');
+  const t = st.value;
+  const win = bestWindow(t.buckets, 3);
+  if (!win || t.votes === 0) return out + muted(`No votes found on the ${t.posts} newest posts here yet.`);
+  const max = Math.max(...t.buckets);
+  const inWin = (h: number) => ((h - win.start + 24) % 24) < win.width;
+  const total = t.buckets.reduce((s, x) => s + x, 0);
+  const bars = t.buckets.map((v, h) => {
+    const pct = max > 0 ? Math.max(3, Math.round((v / max) * 100)) : 3;
+    const col = inWin(h) ? '#f97316' : v > 0 ? '#475569' : '#1e293b';
+    return `<div title="${String(h).padStart(2, '0')}:00 UTC · ${Math.round((v / total) * 100)}%" style="flex:1;height:${pct}%;background:${col};border-radius:2px 2px 0 0"></div>`;
+  }).join('');
+  const axis = [0, 6, 12, 18].map(h =>
+    `<span style="position:absolute;left:${(h / 24) * 100}%">${String(h).padStart(2, '0')}</span>`).join('') +
+    `<span style="position:absolute;right:0">UTC</span>`;
+  const off = -new Date().getTimezoneOffset();
+  const local = off ? ` · your time ${formatWindow(win.start, win.width, off)} (${utcOffsetLabel(off)})` : '';
+  out += `<div style="display:flex;align-items:flex-end;gap:1px;height:42px;background:#0f172a;border:1px solid #334155;border-radius:6px;padding:4px 4px 0">${bars}</div>
+    <div style="position:relative;height:11px;font-size:9px;color:#64748b;margin:3px 4px 6px">${axis}</div>
+    <div style="font-size:11px;color:#e2e8f0;line-height:1.5">Most ${t.weighted ? 'vote value' : 'votes'} (${Math.round(win.share * 100)}%) landed <strong style="color:#f97316">${formatWindow(win.start, win.width)} UTC</strong><span style="color:#94a3b8">${local}</span></div>`;
+  return out + footnote(`From ${t.votes} votes on the ${t.posts} newest posts here${t.weighted ? ', weighted by vote value' : ''}. Votes cluster soon after posting, so this partly mirrors when people publish.${t.votes < 50 ? ' Small sample: treat as a rough hint.' : ''}`);
+};
+
+const HINT_STYLE: Record<string, [string, string]> = {
+  trending: ['#f97316', 'trending'], busy: ['#34d399', 'busy'], steady: ['#94a3b8', 'steady'], quiet: ['#64748b', 'quiet'],
+};
+
+const renderTagSection = (tags: string[]): string => {
+  let out = sectionHeader('Your tags · last 7 days');
+  if (!tags.length) return out + muted('Add tags to see how active each one is and what posts there typically earn.');
+  const rows = tags.slice(0, MAX_TAGS).map(tag => {
+    const st: Loadable<TagStats> | undefined = tagCache.peek(tag);
+    let cells: string;
+    if (!st || st.state === 'loading') cells = `<span style="color:#64748b">…</span>`;
+    else if (st.state === 'error') cells = `<span style="color:#fca5a5">couldn't load</span>`;
+    else {
+      const s = st.value, [hc, hl] = HINT_STYLE[s.hint];
+      const activity = s.capped ? `${s.count}+ in ${s.spanDays < 1 ? `${Math.max(1, Math.round(s.spanDays * 24))}h` : `${s.spanDays.toFixed(1)}d`}` : `${s.count} posts`;
+      cells = `<span style="color:#cbd5e1">${activity}</span>` +
+        `<span style="color:#cbd5e1;width:44px;text-align:right">${s.count ? money(s.medianPayout) : '–'}</span>` +
+        `<span style="color:${hc};width:50px;text-align:right;font-weight:600">${hl}</span>`;
+    }
+    return `<div style="display:flex;align-items:center;gap:6px;font-size:10px;margin-bottom:4px">
+      <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#e2e8f0">#${esc(tag)}</span>${cells}</div>`;
+  }).join('');
+  out += `<div style="display:flex;gap:6px;font-size:9px;color:#64748b;margin-bottom:4px"><span style="flex:1">tag</span><span>posts</span><span style="width:44px;text-align:right">median</span><span style="width:50px;text-align:right">activity</span></div>` + rows;
+  const more = tags.length > MAX_TAGS ? ` Showing the first ${MAX_TAGS} tags.` : '';
+  return out + footnote(`From up to ${PAGE * FEED_PAGES} newest posts per tag. Median is paid-out plus pending payout per post.${more}`);
+};
+
+// Tag stats are fetched on a debounce, so typing a tag letter by letter does not fire a
+// request for every prefix.
+let tagFetchTimer: ReturnType<typeof setTimeout> | null = null;
+const scheduleTagFetch = (tags: string[]) => {
+  if (tagFetchTimer) clearTimeout(tagFetchTimer);
+  tagFetchTimer = setTimeout(() => {
+    tagFetchTimer = null;
+    if (activeTab !== 'insights') return;
+    for (const tag of tags.slice(0, MAX_TAGS)) tagCache.get(tag, () => loadTagStats(tag), () => renderInsights());
+  }, 900);
+};
+
+let insightsSig = '';
+function renderInsights(force = false) {
+  if (activeTab !== 'insights') return;
+  const body = document.getElementById(`${PANEL_ID}-body`);
+  if (!body) return;
+  readStoredAuthor();
+  try {
+    const tags = lastInputs?.tags?.length ? lastInputs.tags : getTags();
+    const author = currentAuthor();
+    const pick = pickCommunity(tags, location.href);
+    // Expired or missing tag entries are (re)requested after the debounce.
+    if (tags.slice(0, MAX_TAGS).some(t => { const s = tagCache.peek(t); return !s || s.state !== 'ok' || Date.now() - s.at > CACHE_TTL_MS; }))
+      scheduleTagFetch(tags);
+    const html =
+      `<div data-hp-insights style="font-size:9px;color:#64748b;line-height:1.5;margin-bottom:8px">Advisory only. Nothing here changes your SEO or GEO score.</div>` +
+      `<div>${renderPayoutSection(author, pick?.tag ?? null)}</div>` +
+      `<div style="border-top:1px solid #334155;padding-top:10px;margin-top:10px">${renderTimingSection(pick)}</div>` +
+      `<div style="border-top:1px solid #334155;padding-top:10px;margin-top:10px">${renderTagSection(tags)}</div>`;
+    // The panel re-renders on every debounced keystroke; skip identical output so the
+    // scroll position is kept and nothing flickers.
+    if (!force && html === insightsSig && body.querySelector('[data-hp-insights]')) return;
+    insightsSig = html;
+    body.innerHTML = html;
+  } catch (e) {
+    console.error('[HivePulse] Insights error:', e);
+    body.innerHTML = failed('insights');
+  }
+}
+
 // ── renderPanel ──────────────────────────────────────────────────────────────
 function renderPanel(a: Analysis, keyword: string, isAutoDetected: boolean, onKeyword: (kw: string) => void) {
   lastArgs = { a, kw: keyword, auto: isAutoDetected, onKw: onKeyword };
+  // Insights does not use the analysis at all; it only shares the panel.
+  if (activeTab === 'insights') { renderInsights(); return; }
   const body = document.getElementById(`${PANEL_ID}-body`);
   if (!body) return;
   body.innerHTML = '';
@@ -1556,6 +1780,7 @@ function renderPanel(a: Analysis, keyword: string, isAutoDetected: boolean, onKe
 }
 
 const showIdle = () => {
+  if (activeTab === 'insights') { renderInsights(); return; }
   const body = document.getElementById(`${PANEL_ID}-body`);
   if (body) body.innerHTML = `<div style="color:#94a3b8;font-size:11px;text-align:center;padding:10px 0">Start writing to see analysis…</div>`;
 };

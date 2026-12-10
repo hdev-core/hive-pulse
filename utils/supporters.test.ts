@@ -355,6 +355,7 @@ describe('vote-back pre-check', () => {
     expect(precheckTtl(paid)).toBe(PRECHECK_BLOCKED_TTL_MS);
     expect(PRECHECK_BLOCKED_TTL_MS).toBe(120_000);
     expect(precheckTtl(open)).toBe(600_000);
+    expect(precheckTtl({ state: 'blocked', reason: 'already-voted' })).toBe(600_000);
   });
 
   it('labels already-voted rows "Voted" and other blocked rows "No open post"', () => {

@@ -448,7 +448,9 @@ export type Precheck = { state: 'open' } | { state: 'blocked'; reason: VoteBackB
  */
 export const PRECHECK_BLOCKED_TTL_MS = 2 * 60_000;
 export const precheckTtl = (p: Precheck): number =>
-  p.state === 'blocked' ? PRECHECK_BLOCKED_TTL_MS : SUPPORTER_CACHE_TTL_MS;
+  // Already-voted only reopens when they publish again, so it keeps the long TTL; otherwise
+  // "Voted" would flip back to an enabled button after two minutes.
+  p.state === 'blocked' && p.reason !== 'already-voted' ? PRECHECK_BLOCKED_TTL_MS : SUPPORTER_CACHE_TTL_MS;
 
 export const precheckKey = (user: string, supporter: string): string => `${lc(user)}|${lc(supporter)}`;
 

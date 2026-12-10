@@ -1,6 +1,7 @@
 import { AccountStats, HiveNotification, HiveNotificationType, TransferRecord, TrendingPost, TrendingCommunity } from '../types';
 import type { HeTransferRow } from './hiveEngineHelpers';
 import { HIVE_RPC_NODES, FYP_API_BASE, BALANCE_API_BASE, HAF_STATS_API_BASE } from '../constants';
+import { SUPPORTER_FILTER_LOW, SUPPORTER_FILTER_HIGH, rshareRate, type LatestPost } from './supporters';
 
 const DEFAULT_HIVE_RPC_NODE = HIVE_RPC_NODES[0];
 
@@ -1445,4 +1446,56 @@ export const fetchSentTokenTransfers = async (
   } catch {
     return null;
   }
+};
+
+// ── Supporters ──────────────────────────────────────────────────────────────
+// Network half of the supporter dashboard; the logic lives in utils/supporters.ts.
+
+type NodeSettings = { hiveRpcNode?: string; customHiveRpcNodes?: string[]; autoSwitchHiveNode?: boolean };
+
+/**
+ * One page of `username`'s history filtered to effective_comment_vote (op 72), oldest
+ * first. Throws on a node error so the caller can tell a failure from an empty window.
+ */
+export const fetchSupporterHistoryPage = async (
+  username: string,
+  start: number,
+  limit: number,
+  settings?: NodeSettings,
+): Promise<unknown[]> => {
+  const { primary, fallback, autoSwitch } = getHiveNodes(settings);
+  const data = await rpcFetchWithFallback(
+    { jsonrpc: '2.0', method: 'condenser_api.get_account_history',
+      params: [username, start, limit, SUPPORTER_FILTER_LOW, SUPPORTER_FILTER_HIGH], id: 1 },
+    primary, fallback, autoSwitch
+  );
+  if (data?.error) throw new Error(data.error.message || 'Hive node rejected the account-history request');
+  if (!Array.isArray(data?.result)) throw new Error('Hive node returned no account history');
+  return data.result;
+};
+
+/** HBD per rshare at the current reward-pool rate; see utils/supporters.ts. */
+export const fetchVoteValueRate = async (settings?: NodeSettings): Promise<number> => {
+  const { primary, fallback, autoSwitch } = getHiveNodes(settings);
+  const [fund, median] = await Promise.all([
+    rpcFetchWithFallback({ jsonrpc: '2.0', method: 'condenser_api.get_reward_fund', params: ['post'], id: 1 }, primary, fallback, autoSwitch),
+    rpcFetchWithFallback({ jsonrpc: '2.0', method: 'condenser_api.get_current_median_history_price', params: [], id: 2 }, primary, fallback, autoSwitch),
+  ]);
+  return rshareRate(fund?.result, median?.result);
+};
+
+/** `account`'s newest top-level post (bridge, sort 'posts'), or null when they have none. */
+export const fetchLatestPost = async (
+  account: string,
+  observer: string,
+  settings?: NodeSettings,
+): Promise<LatestPost | null> => {
+  const { primary, fallback, autoSwitch } = getHiveNodes(settings);
+  const data = await rpcFetchWithFallback(
+    { jsonrpc: '2.0', method: 'bridge.get_account_posts',
+      params: { sort: 'posts', account, limit: 1, observer }, id: 1 },
+    primary, fallback, autoSwitch
+  );
+  if (data?.error) throw new Error(data.error.message || 'Could not read their latest post');
+  return Array.isArray(data?.result) && data.result[0] ? data.result[0] : null;
 };

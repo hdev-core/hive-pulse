@@ -1,0 +1,380 @@
+/**
+ * Supporter dashboard ("Know your true fans"): pure logic, no network and no React.
+ *
+ * DATA SOURCE. One account-history filter, `effective_comment_vote` only (virtual op 72).
+ * hived records it in BOTH the voter's and the author's history, so a single filtered read
+ * of the active account returns votes it received (author === user) and votes it cast
+ * (voter === user). Filtering on the plain `vote` op as well would double the page volume
+ * for nothing: every vote that changed anything has a matching effective_comment_vote, and
+ * only the virtual op carries rshares.
+ *
+ * VALUE. Each effective_comment_vote carries the vote's rshares. Since HF25 the author
+ * reward curve is linear, so a vote's share of the payout is
+ *
+ *     rshares * reward_balance / recent_claims          (HIVE)
+ *             * median feed price (HBD per HIVE)        (HBD)
+ *
+ * which is the same figure frontends show as "vote value". It is the gross value of the
+ * vote to the post (author + curation share), estimated at TODAY's reward-pool rate, so a
+ * vote cast 80 days ago is valued at current prices, not at what it actually paid. That is
+ * deliberate: it costs two small RPC calls instead of one per post, and it ranks supporters
+ * by the weight they put behind you rather than by the HIVE price swings in between.
+ *
+ * Rejected alternatives: `pending_payout` on the op is the post's running total after the
+ * vote, not this vote's share, so it needs every earlier vote on the post to difference,
+ * which a window boundary cuts off. `curation_reward` lands in the CURATOR's history, not
+ * the author's, and `author_reward` is not broken down per voter at all.
+ */
+
+/** Hive operation id 72; the high 64 bits of the operation filter start at op 64. */
+export const EFFECTIVE_COMMENT_VOTE_OP_ID = 72;
+export const SUPPORTER_FILTER_LOW = 0;
+export const SUPPORTER_FILTER_HIGH = 2 ** (EFFECTIVE_COMMENT_VOTE_OP_ID - 64); // 256
+
+export const DAY_MS = 86_400_000;
+export const PAGE_SIZE = 1000;
+export const MAX_PAGES = 10;
+export const PAYOUT_WINDOW_MS = 7 * DAY_MS;
+export const SUPPORTER_CACHE_TTL_MS = 10 * 60_000;
+/** A supporter counts as "regular" with at least this many votes before the quiet period. */
+export const REGULAR_MIN_VOTES = 3;
+
+export type WindowDays = 30 | 90;
+
+export interface VoteEvent {
+  seq: number;
+  ts: number;           // ms since epoch, UTC
+  voter: string;
+  author: string;
+  permlink: string;
+  rshares: number;
+}
+
+export interface Supporter {
+  account: string;
+  votes: number;        // distinct posts/comments upvoted in the window
+  value: number;        // estimated HBD (~USD)
+  firstVoteMs: number;
+  lastVoteMs: number;
+  /** How many distinct posts/comments of theirs the user upvoted in the same window. */
+  votedBack: number;
+  /** Votes before the quiet period; only meaningful for gone-quiet rows. */
+  earlierVotes: number;
+}
+
+export interface Downvoter {
+  account: string;
+  count: number;
+}
+
+export interface SupporterSummary {
+  supporters: Supporter[];
+  goneQuiet: Supporter[];
+  downvoters: Downvoter[];
+  totalVotes: number;
+  totalValue: number;
+  quietDays: number;
+  /**
+   * True when nobody at all voted on the user's content during the quiet period, i.e. the
+   * user probably has not posted. Listing everyone as "gone quiet" then would be wrong.
+   */
+  quietSuppressed: boolean;
+}
+
+export interface WindowCoverage {
+  windowDays: WindowDays;
+  windowStartMs: number;
+  /** Oldest moment actually covered. Later than windowStartMs only when the cap was hit. */
+  coveredFromMs: number;
+  pagesUsed: number;
+  capped: boolean;
+}
+
+export interface SupporterReport extends SupporterSummary {
+  coverage: WindowCoverage;
+  hbdPerRshare: number;
+  loadedAt: number;
+}
+
+/** Hive timestamps are UTC with no zone suffix. */
+export const hiveTimeToMs = (t: string): number =>
+  new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(t) ? t : t + 'Z').getTime();
+
+const lc = (s: unknown): string => String(s ?? '').trim().toLowerCase();
+
+/** Parse raw `[seq, entry]` history tuples, keeping only well-formed effective_comment_votes. */
+export function parseVoteOps(raw: unknown): VoteEvent[] {
+  if (!Array.isArray(raw)) return [];
+  const out: VoteEvent[] = [];
+  for (const item of raw) {
+    try {
+      const [seq, entry] = item as [number, any];
+      const [type, d] = entry.op;
+      if (type !== 'effective_comment_vote' || !d) continue;
+      const ts = hiveTimeToMs(entry.timestamp);
+      const rshares = Number(d.rshares);
+      if (!Number.isFinite(ts) || !Number.isFinite(rshares) || !d.voter || !d.author) continue;
+      out.push({ seq: Number(seq), ts, voter: lc(d.voter), author: lc(d.author), permlink: String(d.permlink ?? ''), rshares });
+    } catch {
+      // A malformed row must not take the whole dashboard down with it.
+    }
+  }
+  return out;
+}
+
+/** HBD per rshare at the current reward-pool rate (see the header comment). */
+export function rshareRate(
+  fund: { reward_balance?: string; recent_claims?: string | number } | null | undefined,
+  median: { base?: string; quote?: string } | null | undefined,
+): number {
+  const amt = (s: unknown) => parseFloat(String(s ?? '').split(' ')[0]) || 0;
+  const balance = amt(fund?.reward_balance);
+  const claims = Number(fund?.recent_claims) || 0;
+  const base = amt(median?.base);
+  const quote = amt(median?.quote);
+  if (!balance || !claims || !base || !quote) return 0;
+  return (balance / claims) * (base / quote);
+}
+
+/**
+ * Collapse vote edits: a voter who changes their vote on the same post emits another
+ * effective_comment_vote, and only the latest one stands. An edit to 0 is an unvote.
+ */
+export function latestVotes(events: VoteEvent[]): VoteEvent[] {
+  const byKey = new Map<string, VoteEvent>();
+  for (const e of events) {
+    const key = `${e.voter}|${e.author}|${e.permlink}`;
+    const prev = byKey.get(key);
+    if (!prev || e.seq > prev.seq) byKey.set(key, e);
+  }
+  return [...byKey.values()];
+}
+
+export const quietDaysFor = (windowDays: number): number => (windowDays >= 90 ? 14 : 10);
+
+export interface AggregateOptions {
+  user: string;
+  nowMs: number;
+  windowDays: WindowDays;
+  hbdPerRshare: number;
+  /** Earliest moment the history read actually covers (cap). Defaults to the window start. */
+  coveredFromMs?: number;
+}
+
+export function aggregateSupporters(events: VoteEvent[], opts: AggregateOptions): SupporterSummary {
+  const user = lc(opts.user);
+  const windowStart = opts.nowMs - opts.windowDays * DAY_MS;
+  const from = Math.max(windowStart, opts.coveredFromMs ?? windowStart);
+  const quietDays = quietDaysFor(opts.windowDays);
+  const quietStart = opts.nowMs - quietDays * DAY_MS;
+
+  const inWindow = latestVotes(events).filter(e => e.ts >= from && e.ts <= opts.nowMs);
+
+  const map = new Map<string, Supporter>();
+  const down = new Map<string, number>();
+  const outgoing = new Map<string, number>();
+  let anyRecentIncoming = false;
+
+  for (const e of inWindow) {
+    if (e.voter === e.author) continue;                  // self-votes are not support
+    if (e.voter === user && e.rshares > 0) {
+      outgoing.set(e.author, (outgoing.get(e.author) ?? 0) + 1);
+      continue;
+    }
+    if (e.author !== user || e.voter === user) continue;
+    if (e.rshares < 0) { down.set(e.voter, (down.get(e.voter) ?? 0) + 1); continue; }
+    if (e.rshares === 0) continue;                       // unvoted
+    if (e.ts >= quietStart) anyRecentIncoming = true;
+    const s = map.get(e.voter) ?? {
+      account: e.voter, votes: 0, value: 0, firstVoteMs: e.ts, lastVoteMs: e.ts, votedBack: 0, earlierVotes: 0,
+    };
+    s.votes += 1;
+    s.value += e.rshares * opts.hbdPerRshare;
+    s.firstVoteMs = Math.min(s.firstVoteMs, e.ts);
+    s.lastVoteMs = Math.max(s.lastVoteMs, e.ts);
+    if (e.ts < quietStart) s.earlierVotes += 1;
+    map.set(e.voter, s);
+  }
+
+  const supporters = [...map.values()]
+    .map(s => ({ ...s, votedBack: outgoing.get(s.account) ?? 0 }))
+    .sort((a, b) => b.votes - a.votes || b.value - a.value || a.account.localeCompare(b.account));
+
+  // A quiet list only makes sense if the window reaches back past the quiet period.
+  const windowSpansQuiet = from < quietStart;
+  const quietSuppressed = !anyRecentIncoming && supporters.length > 0;
+  const goneQuiet = windowSpansQuiet && !quietSuppressed
+    ? supporters
+        .filter(s => s.earlierVotes >= REGULAR_MIN_VOTES && s.lastVoteMs < quietStart)
+        .sort((a, b) => b.earlierVotes - a.earlierVotes || b.value - a.value)
+    : [];
+
+  const downvoters = [...down.entries()]
+    .map(([account, count]) => ({ account, count }))
+    .sort((a, b) => b.count - a.count || a.account.localeCompare(b.account));
+
+  return {
+    supporters,
+    goneQuiet,
+    downvoters,
+    totalVotes: supporters.reduce((n, s) => n + s.votes, 0),
+    totalValue: supporters.reduce((n, s) => n + s.value, 0),
+    quietDays,
+    quietSuppressed,
+  };
+}
+
+export type FetchHistoryPage = (start: number, limit: number) => Promise<unknown[]>;
+
+/**
+ * Page backwards through the filtered history until the window is covered, the account's
+ * history begins, or `maxPages` is spent. Pages are `[seq, entry]` tuples, oldest first.
+ */
+export async function collectWindow(
+  fetchPage: FetchHistoryPage,
+  windowStartMs: number,
+  maxPages = MAX_PAGES,
+  pageSize = PAGE_SIZE,
+): Promise<{ events: VoteEvent[]; pagesUsed: number; capped: boolean; coveredFromMs: number }> {
+  const events: VoteEvent[] = [];
+  let start = -1;
+  let pagesUsed = 0;
+  let oldestTs = Number.POSITIVE_INFINITY;
+
+  while (pagesUsed < maxPages) {
+    // condenser asserts start >= limit - 1 for any start other than -1 (same clamp as
+    // fetchAccountHistoryFinance), so the last page is requested narrower, not refused.
+    const limit = start >= 0 ? Math.min(pageSize, start + 1) : pageSize;
+    const page = await fetchPage(start, limit);
+    pagesUsed += 1;
+    if (!Array.isArray(page) || page.length === 0) return { events, pagesUsed, capped: false, coveredFromMs: windowStartMs };
+
+    events.push(...parseVoteOps(page));
+    let oldestSeq = Number.POSITIVE_INFINITY;
+    for (const item of page) {
+      const [seq, entry] = (item as [number, any]) ?? [];
+      if (Number.isFinite(Number(seq))) oldestSeq = Math.min(oldestSeq, Number(seq));
+      const ts = entry?.timestamp ? hiveTimeToMs(entry.timestamp) : NaN;
+      if (Number.isFinite(ts)) oldestTs = Math.min(oldestTs, ts);
+    }
+    if (oldestTs < windowStartMs) return { events, pagesUsed, capped: false, coveredFromMs: windowStartMs };
+    // Sequence 0 means the account's whole history has been read. A short page is NOT
+    // taken as the end: how a filtered read counts its limit differs between node
+    // implementations, and one more request that comes back empty is cheap.
+    if (!Number.isFinite(oldestSeq) || oldestSeq <= 0) {
+      return { events, pagesUsed, capped: false, coveredFromMs: windowStartMs };
+    }
+    start = oldestSeq - 1;
+  }
+  return {
+    events,
+    pagesUsed,
+    capped: true,
+    coveredFromMs: Number.isFinite(oldestTs) ? Math.max(oldestTs, windowStartMs) : windowStartMs,
+  };
+}
+
+export interface SupporterDeps {
+  fetchPage: FetchHistoryPage;
+  fetchRate: () => Promise<number>;
+  now?: () => number;
+  maxPages?: number;
+}
+
+export async function loadSupporterReport(
+  user: string,
+  windowDays: WindowDays,
+  deps: SupporterDeps,
+): Promise<SupporterReport> {
+  const nowMs = (deps.now ?? Date.now)();
+  const windowStartMs = nowMs - windowDays * DAY_MS;
+  const [collected, hbdPerRshare] = await Promise.all([
+    collectWindow(deps.fetchPage, windowStartMs, deps.maxPages ?? MAX_PAGES),
+    // The value column is a nicety; a failed price read must not hide the supporters.
+    deps.fetchRate().catch(() => 0),
+  ]);
+  const summary = aggregateSupporters(collected.events, {
+    user, nowMs, windowDays, hbdPerRshare, coveredFromMs: collected.coveredFromMs,
+  });
+  return {
+    ...summary,
+    hbdPerRshare,
+    loadedAt: nowMs,
+    coverage: {
+      windowDays,
+      windowStartMs,
+      coveredFromMs: collected.coveredFromMs,
+      pagesUsed: collected.pagesUsed,
+      capped: collected.capped,
+    },
+  };
+}
+
+/** Whole days the report actually covers; equals windowDays unless the cap cut it short. */
+export const coveredDays = (c: WindowCoverage, nowMs: number): number =>
+  Math.max(0, Math.floor((nowMs - c.coveredFromMs) / DAY_MS));
+
+// ── cache ────────────────────────────────────────────────────────────────────
+
+export class TtlCache<T> {
+  private store = new Map<string, { at: number; value: T }>();
+  constructor(private ttlMs: number) {}
+  get(key: string, nowMs = Date.now()): T | undefined {
+    const hit = this.store.get(key);
+    if (!hit) return undefined;
+    if (nowMs - hit.at >= this.ttlMs) { this.store.delete(key); return undefined; }
+    return hit.value;
+  }
+  set(key: string, value: T, nowMs = Date.now()): void {
+    this.store.set(key, { at: nowMs, value });
+  }
+  delete(key: string): void { this.store.delete(key); }
+}
+
+export const supporterCacheKey = (user: string, windowDays: WindowDays): string => `${lc(user)}|${windowDays}`;
+
+// ── vote back ────────────────────────────────────────────────────────────────
+
+export interface LatestPost {
+  author: string;
+  permlink: string;
+  title?: string;
+  created: string;
+  is_paidout?: boolean;
+  active_votes?: { voter: string; rshares?: number | string }[];
+}
+
+export type VoteBackCheck =
+  | { ok: true; author: string; permlink: string; title?: string }
+  | { ok: false; reason: 'no-post' | 'paid-out' | 'already-voted' };
+
+/** Decide whether the supporter's latest post can take a vote from `user`. */
+export function checkVoteBack(post: LatestPost | null | undefined, user: string, nowMs: number): VoteBackCheck {
+  if (!post?.author || !post.permlink) return { ok: false, reason: 'no-post' };
+  const created = hiveTimeToMs(post.created);
+  if (post.is_paidout || !Number.isFinite(created) || nowMs - created >= PAYOUT_WINDOW_MS) {
+    return { ok: false, reason: 'paid-out' };
+  }
+  const me = lc(user);
+  if ((post.active_votes ?? []).some(v => lc(v.voter) === me && Number(v.rshares ?? 1) !== 0)) {
+    return { ok: false, reason: 'already-voted' };
+  }
+  return { ok: true, author: post.author, permlink: post.permlink, title: post.title };
+}
+
+export const VOTE_WEIGHT_PRESETS = [25, 50, 100] as const;
+
+/** A posting-key `vote` op. `weightPct` is 1..100 and becomes Hive's basis points. */
+export function buildVoteOp(voter: string, author: string, permlink: string, weightPct: number): [string, Record<string, unknown>] {
+  const pct = Math.min(100, Math.max(1, Math.round(Number(weightPct) || 100)));
+  return ['vote', { voter: lc(voter), author: lc(author), permlink, weight: pct * 100 }];
+}
+
+// ── share ────────────────────────────────────────────────────────────────────
+
+export function buildShareText(supporters: Pick<Supporter, 'account'>[], windowDays: WindowDays, max = 5): string {
+  const names = supporters.slice(0, max).map(s => `@${s.account}`);
+  const period = windowDays === 30 ? 'this month' : 'these last 3 months';
+  if (names.length === 0) return '';
+  return `My top supporters on Hive ${period}: ${names.join(', ')}, via HivePulse`;
+}

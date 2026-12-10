@@ -222,6 +222,24 @@ describe('summarizeVotes / timingHeadline', () => {
     const unweighted = same.map(v => ({ time: v.time, voter: v.voter }));
     expect(timingHeadline(summarizeVotes(unweighted), 60).lines).toEqual(['Most votes (100%) landed 14:00–17:00 UTC · your time 15:00–18:00 (UTC+1)']);
   });
+  it('says "mostly" only for a majority of ALL value; otherwise quotes the window share', () => {
+    // Window 15-18 holds 600 of 1600; @w gives 400 of it (67% of window, 25% overall).
+    const votes = [
+      { time: at(15), voter: 'w', rshares: 400 }, { time: at(16), voter: 'x', rshares: 200 },
+      ...Array.from({ length: 10 }, (_, i) => ({ time: at(i < 5 ? 2 : 8), voter: `u${i}`, rshares: 100 })),
+    ];
+    const h = timingHeadline(summarizeVotes(votes), 0);
+    expect(h.curator).toBe('One curator, @w, gave 67% of the value in that window (25% overall)');
+  });
+  it('counts upvotes only in the vote-count strip (no downvotes, no removed votes)', () => {
+    const s = summarizeVotes([
+      { time: at(4), voter: 'a', rshares: 100 },
+      { time: at(9), voter: 'flag1', rshares: -500 }, { time: at(9), voter: 'flag2', rshares: -500 },
+      { time: at(9), voter: 'gone', rshares: 0 },
+    ]);
+    expect(s.counts[9]).toBe(0);
+    expect(s.counts[4]).toBe(1);
+  });
   it('windowsOverlap wraps midnight', () => {
     expect(windowsOverlap({ start: 22, width: 3, share: 0 }, { start: 0, width: 3, share: 0 })).toBe(true);
     expect(windowsOverlap({ start: 15, width: 3, share: 0 }, { start: 1, width: 3, share: 0 })).toBe(false);

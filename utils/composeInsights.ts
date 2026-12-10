@@ -221,7 +221,10 @@ export interface VoteSummary {
  */
 export const summarizeVotes = (votes: VoteLike[], width = 3): VoteSummary => {
   const { buckets: value, weighted, votes: n } = hourBuckets(votes);
-  const { buckets: counts } = hourBuckets(votes.map(v => ({ time: v.time })));
+  // Count upvotes only, the same set the value strip measures: downvotes and removed votes
+  // (rshares <= 0) would otherwise make a flagging run look like a busy hour.
+  const upvotes = votes.filter(v => v.rshares === undefined || Number(v.rshares) > 0);
+  const { buckets: counts } = hourBuckets(upvotes.map(v => ({ time: v.time })));
   const valueWindow = bestWindow(value, width);
   const countWindow = bestWindow(counts, width);
   let dominant: VoteSummary['dominant'] = null;
@@ -263,9 +266,13 @@ export const timingHeadline = (s: VoteSummary, offsetMinutes = 0): { lines: stri
     lines.push(`Most vote value: ${fw(v)} UTC (${pct(v)}) · most votes: ${fw(c)} UTC (${pct(c)})`);
     if (localLabel) lines.push(`Your time (${localLabel}): value ${fw(v, offsetMinutes)} · votes ${fw(c, offsetMinutes)}`);
   }
-  const curator = s.dominant
-    ? `Mostly one curator: @${s.dominant.voter} (${Math.round(s.dominant.share * 100)}% of all vote value here)`
-    : null;
+  // "Mostly" only when they hold most of ALL value; otherwise quote the window measure that
+  // triggered the line, so "mostly" never sits next to a minority share.
+  const d = s.dominant;
+  const curator = !d ? null
+    : d.share > 0.5
+      ? `Mostly one curator: @${d.voter} (${Math.round(d.share * 100)}% of all vote value here)`
+      : `One curator, @${d.voter}, gave ${Math.round(d.windowShare * 100)}% of the value in that window (${Math.round(d.share * 100)}% overall)`;
   return { lines, curator };
 };
 

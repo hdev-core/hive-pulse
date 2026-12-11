@@ -60,6 +60,15 @@ const $ = id => document.getElementById(id);
 const APP_VERSION = 'hivepulse/1.20.0';
 
 const PRESETS = {
+  // HivePulse 1.20.0 release announcement (not a contest round). Open with ?preset=release120.
+  release120: {
+    title:       "HivePulse 1.20.0 (What's New): Supporters and Vote Timing",
+    permlink:    'hivepulse-1-20-0-supporters-insights-safer-sends',
+    community:   'hive-177727',
+    tags:        'hivepulse hive tools extension seo',
+    description: 'HivePulse 1.20.0: see who upvotes you, vote back without wasting a vote, learn when votes land, and stop memo-less exchange sends.',
+    draft:       '../enhancements/v1.20.0-post-body.md',
+  },
   // Publishing week 19's results and opening week 20. Four entrants, all on 200/200, one
   // short of five (the fifth published 50 minutes late), so no pool paid; referral + X prize
   // paid. Announces the 3-4 entrant half-pool tier, live from week 20.
@@ -171,7 +180,8 @@ const PRESETS = {
 };
 
 // ⬇ THE ONLY LINE TO CHANGE between rounds.
-const ROUND = PRESETS.week20;
+// A ?preset=<key> in the URL overrides it (used for one-off posts such as release notes).
+const ROUND = PRESETS[new URLSearchParams(location.search).get('preset')] || PRESETS.week20;
 
 const DRAFT_URL = ROUND.draft;
 const RPC = 'https://api.hive.blog';

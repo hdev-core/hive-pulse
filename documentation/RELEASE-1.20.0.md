@@ -1,6 +1,8 @@
 # HivePulse 1.20.0 — store submission
 
-> **STATUS: BUILT 11 Dec 2026, NOT YET SUBMITTED.** Built from `develop` at the release commit
+> **STATUS: LIVE IN BOTH STORES, 11 Dec 2026.** AMO current_version 1.20.0 (14:36 UTC);
+> Chrome Web Store "Version" 1.20.0 (confirmed 11 Dec). Announced the same day:
+> https://actifit.io/hive-177727/@hdev/hivepulse-1-20-0-supporters-insights-safer-sends Built from `develop` at the release commit
 > after PRs #25, #26, #27, #28, #29, #31, #34 and #35 were merged. Everything under
 > Verification was run, not assumed.
 

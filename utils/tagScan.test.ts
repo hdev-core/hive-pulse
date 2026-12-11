@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach } from 'vitest';
-import { scanChipTags, chipLabel } from './tagScan';
+import { scanChipTags, chipLabel, selectTags } from './tagScan';
 
 /**
  * The markup below is copied from SlothBuzz's own bundle (chunk 3cnp39x25-_co.js), not
@@ -158,5 +158,54 @@ describe('chipLabel — a chip without its own remove control', () => {
     const chip = el(banksiaChip);
     chipLabel(chip);
     expect(chip.querySelector('.q-chip__icon--remove')).not.toBeNull();
+  });
+});
+
+/**
+ * PeakD's publish page, 12 Dec 2026. Markup from PeakD's own bundles: flatpickr (chunk 7889)
+ * builds its month dropdown with option.value = the month index, and the publish chunk's
+ * reward split is a select with values 50 / 75 / 100 / -3 / -1. Actifit's community picker
+ * (the reason selects are read at all, 7777eaf) has hive-NNNNN values.
+ */
+describe('selectTags', () => {
+  const month = (selected: number) =>
+    `<select class="flatpickr-monthDropdown-months">${
+      Array.from({ length: 12 }, (_, i) => `<option class="flatpickr-monthDropdown-month" value="${i}"${i === selected ? ' selected' : ''}>m${i}</option>`).join('')
+    }</select>`;
+
+  it('ignores PeakD\'s date-picker month in December, the phantom "#11"', () => {
+    document.body.innerHTML = `<div class="flatpickr-calendar" style="display:none">${month(11)}</div>`;
+    expect(selectTags(document)).toEqual([]);
+  });
+
+  it('ignores the November month ("10") and PeakD\'s reward-split select ("50")', () => {
+    document.body.innerHTML = month(10) +
+      '<select name="select"><option value="50" selected>50%</option><option value="100">100%</option></select>';
+    expect(selectTags(document)).toEqual([]);
+  });
+
+  it('still reads a community id from a community picker, as Actifit needs', () => {
+    document.body.innerHTML = month(11) +
+      '<select class="targetCommunity"><option value="">none</option><option value="hive-193552" selected>Actifit</option></select>';
+    expect(selectTags(document)).toEqual(['hive-193552']);
+  });
+
+  it('ignores language codes and other word-like values', () => {
+    document.body.innerHTML = '<select><option value="en" selected>English</option></select>' +
+      '<select><option value="photography" selected>Photography</option></select>';
+    expect(selectTags(document)).toEqual([]);
+  });
+});
+
+describe('compose.ts reads selects only through selectTags', () => {
+  it('getTags calls selectTags and has no select loop of its own', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { resolve } = await import('node:path');
+    const src = readFileSync(resolve(__dirname, '../compose.ts'), 'utf8').split('\r\n').join('\n');
+    const start = src.indexOf('const getTags = ');
+    const fn = src.slice(start, src.indexOf('\n};', start));
+    expect(fn).toContain('selectTags(document).forEach(add);');
+    expect(fn).not.toMatch(/querySelectorAll<HTMLSelectElement>/);
+    expect(fn).not.toMatch(/sel\.value/);
   });
 });

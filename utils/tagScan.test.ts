@@ -184,10 +184,14 @@ describe('selectTags', () => {
     expect(selectTags(document)).toEqual([]);
   });
 
-  it('still reads a community id from a community picker, as Actifit needs', () => {
-    document.body.innerHTML = month(11) +
-      '<select class="targetCommunity"><option value="">none</option><option value="hive-193552" selected>Actifit</option></select>';
+  // Actifit's editor (actifit-landingpage pages/_username/blog/new.vue): the community picker
+  // next to the payout select, whose default "split" was a phantom tag on every Actifit draft.
+  it('reads Actifit\'s community id and ignores its payout select ("split")', () => {
+    const payment = '<select id="paymentApproach"><option value="split" selected>50/50</option><option value="hp">HP</option><option value="decline">Decline</option></select>';
+    document.body.innerHTML = '<select id="targetCommunity"><option value="_blog_">My blog</option><option value="hive-193552" selected>Actifit</option></select>' + payment;
     expect(selectTags(document)).toEqual(['hive-193552']);
+    document.body.innerHTML = '<select id="targetCommunity"><option value="_blog_" selected>My blog</option></select>' + payment;
+    expect(selectTags(document)).toEqual([]);
   });
 
   it('ignores language codes and other word-like values', () => {

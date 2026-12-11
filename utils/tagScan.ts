@@ -130,9 +130,11 @@ export const chipLabel = (chip: Element): string => {
 /**
  * Tags read from <select> elements: community ids (hive-NNNNN) only.
  *
- * Selects are read for Actifit's community picker (7777eaf), whose value is the community
- * id. Every other select value is not a tag, yet the old loop added any value that looked
- * like one, hidden selects included. On PeakD the publish page holds flatpickr's month
+ * Selects matter only for a community picker whose value is the community id (Actifit's
+ * #targetCommunity, hive.blog's "Posting to"). Every other select value is not a tag, yet the
+ * old loop (c73609c) added any value that looked like one, hidden selects included: Actifit's
+ * #paymentApproach gave every draft a phantom "split" tag, and hive.blog's hidden Radix select
+ * likely gave "blog". On PeakD the publish page holds flatpickr's month
  * dropdown, whose value is the month index, so every post written in December showed a
  * phantom "#11" tag (November "#10"), counted toward "3-5 content tags" and listed in the
  * Insights tab (Discord report, 12 Dec 2026). PeakD's reward-split select ("50") is another.

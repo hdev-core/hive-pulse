@@ -379,7 +379,7 @@ const getTags = (): string[] => {
   for (const el of document.querySelectorAll<HTMLInputElement>('input[class*="tag" i], input[placeholder*="tag" i]')) {
     el.value.split(/[\s,]+/).forEach(add);
   }
-  // Community ids only - see selectTags for PeakD's phantom "#11" from its date picker.
+  // Community ids only - see selectTags for the phantoms other selects made (PeakD "#11", Actifit "split").
   selectTags(document).forEach(add);
   return [...seen].slice(0, 10);
 };

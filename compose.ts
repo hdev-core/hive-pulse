@@ -1,6 +1,7 @@
 import { BAR_MAX, BAR_TICKS, barFillPct, barTickPos } from './utils/wordBar';
 import { scanChipTags, chipLabel, selectTags, CHIP_CLOSE_SEL } from './utils/tagScan';
 import { createKeywordSession } from './utils/focusKeyword';
+import { metaDescNote, isPeakdHost } from './utils/metaDescHint';
 // Insights tab (advisory, never scored): the pure data logic lives in utils so it can be tested.
 import {
   payoutRange, summarizeVotes, timingHeadline, tagStats, pickCommunity,
@@ -19,6 +20,7 @@ declare const chrome: any;
 (function () {
 
 const PANEL_ID = 'hivepulse-post-analyzer';
+const ON_PEAKD = isPeakdHost(location.hostname);
 
 // Shown next to the panel title so the running build is identifiable at a glance — useful
 // for support ("which version are you on?") and for confirming an update actually landed.
@@ -315,6 +317,8 @@ const getTitle = (): string => {
   return '';
 };
 
+// Returns the field's RAW value, spaces included, so the hint can explain why an editor's
+// counter shows more than the panel. analyze() trims it before anything is scored.
 const getMetaDescription = (): string => {
   // English + localized stems, so a Spanish "Descripción breve" / "Subtítulo…" placeholder
   // is matched, not just the English "Preview subtitle".
@@ -329,7 +333,7 @@ const getMetaDescription = (): string => {
   ];
   for (const sel of sels) {
     for (const el of document.querySelectorAll<HTMLTextAreaElement | HTMLInputElement>(sel)) {
-      if (isVisible(el) && el.value.trim()) return el.value.trim();
+      if (isVisible(el) && el.value.trim()) return el.value;
     }
   }
   // Ecency locale-proof fallback: its preview-description textarea carries a maxlength that
@@ -337,7 +341,7 @@ const getMetaDescription = (): string => {
   // whatever the UI language.
   if (/ecency\.com/.test(location.hostname)) {
     for (const ta of document.querySelectorAll<HTMLTextAreaElement>('textarea[maxlength]')) {
-      if (isVisible(ta) && !TITLE_MARK_RE.test(fieldAttrs(ta)) && ta.value.trim()) return ta.value.trim();
+      if (isVisible(ta) && !TITLE_MARK_RE.test(fieldAttrs(ta)) && ta.value.trim()) return ta.value;
     }
   }
   return '';
@@ -922,7 +926,10 @@ interface Analysis {
   checklist: { label: string; pass: boolean }[];
 }
 
-const analyze = (content: string, title: string, tags: string[], metaDesc: string, keyword: string): Analysis => {
+const analyze = (content: string, title: string, tags: string[], metaDescRaw: string, keyword: string): Analysis => {
+  // Everything below scores the trimmed text, as before and as the judge does. The raw value
+  // is used only for the hint's note (utils/metaDescHint.ts).
+  const metaDesc = metaDescRaw.trim();
   const plain = stripMd(content);
   const words = plain.split(/\s+/).filter(w => w.length > 0);
   const wordCount = words.length;
@@ -995,6 +1002,8 @@ const analyze = (content: string, title: string, tags: string[], metaDesc: strin
   else if (metaLen < 120)  { metaScore = 7;  metaHint = `${metaLen} chars — good, could be fuller`; }
   else if (metaLen <= 160) { metaScore = 10; metaHint = `${metaLen} chars — ideal snippet length`; }
   else                     { metaScore = 7;  metaHint = `${metaLen} chars — may truncate (>160)`; }
+  const metaNote = metaDescNote(metaDescRaw, ON_PEAKD);
+  if (metaNote) metaHint += ` · ${metaNote}`;
 
   // Structure — 11 (subheadings 7 + hierarchy 4)
   let subScore = 0, structHint = '';

@@ -1,6 +1,13 @@
 import { BAR_MAX, BAR_TICKS, barFillPct, barTickPos } from './utils/wordBar';
 import { scanChipTags, chipLabel, CHIP_CLOSE_SEL } from './utils/tagScan';
 import { createKeywordSession } from './utils/focusKeyword';
+// Insights tab (advisory, never scored): the pure data logic lives in utils so it can be tested.
+import {
+  payoutRange, summarizeVotes, timingHeadline, tagStats, pickCommunity,
+  authorFromPath, mapLimit, createLoadCache, fetchPaged, pickTimingSample, settledPosts, publishHours, isMissingTagError,
+  parseHiveTime, MIN_SAMPLE, CACHE_TTL_MS, SETTLE_HOURS,
+  type PayoutRange, type InsightPost, type VoteLike, type VoteSummary, type BestWindow, type Loadable,
+} from './utils/composeInsights';
 // The stopword set is the JUDGE's, imported rather than copied. It decides whether a focus
 // keyword scores 35 or 0, so a panel copy that drifted from the judge's would promise
 // points the contest refuses — the bug in issue #19. Only this constant is used; the rest
@@ -82,13 +89,17 @@ try {
   });
 } catch {}
 
-const rpc = async (method: string, params: any): Promise<any> => {
+// `isFinal` lets a caller stop on an error no other node would answer differently (the
+// Insights tab: "Tag x does not exist"). Without it, behaviour is unchanged.
+const rpc = async (method: string, params: any, isFinal?: (error: any) => boolean): Promise<any> => {
   const body = JSON.stringify({ jsonrpc: '2.0', method, params, id: 1 });
   for (const node of [hiveApi, ...hiveApiFallbacks]) {
     try {
       const r = await fetch(node, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
-      const result = (await r.json()).result;
+      const json = await r.json();
+      const result = json?.result;
       if (result !== undefined && result !== null) return result;
+      if (json?.error && isFinal?.(json.error)) return null;
     } catch { /* try next node */ }
   }
   return null;
@@ -1131,7 +1142,7 @@ const gradeInfo  = (g: number)   =>
             { label: 'Dense',       color: '#f87171' };
 
 // ── Panel shell ──────────────────────────────────────────────────────────────
-let activeTab: 'seo' | 'geo' = 'seo';
+let activeTab: 'seo' | 'geo' | 'insights' = 'seo';
 let openInfo: string | null = null;
 // Last render args so tab/info clicks can re-render without recomputing
 let lastArgs: { a: Analysis; kw: string; auto: boolean; onKw: (k: string) => void } | null = null;
@@ -1142,7 +1153,7 @@ let kwSuggestions: KwSuggestion[] | null = null;   // non-null while the shortli
 const rerender = () => { if (lastArgs) renderPanel(lastArgs.a, lastArgs.kw, lastArgs.auto, lastArgs.onKw); };
 
 const styleTabs = () => {
-  (['seo', 'geo'] as const).forEach(tab => {
+  (['seo', 'geo', 'insights'] as const).forEach(tab => {
     const el = document.getElementById(`${PANEL_ID}-tab-${tab}`);
     if (!el) return;
     const on = activeTab === tab;
@@ -1201,7 +1212,7 @@ const createPanel = (): HTMLElement => {
   const tabs = document.createElement('div');
   tabs.id = `${PANEL_ID}-tabs`;
   Object.assign(tabs.style, { display: 'flex', flex: '0 0 auto', borderBottom: '1px solid #334155' });
-  const mkTab = (id: 'seo' | 'geo', label: string) => {
+  const mkTab = (id: 'seo' | 'geo' | 'insights', label: string) => {
     const b = document.createElement('div');
     b.id = `${PANEL_ID}-tab-${id}`;
     b.textContent = label;
@@ -1209,11 +1220,20 @@ const createPanel = (): HTMLElement => {
       flex: '1', textAlign: 'center', padding: '9px 4px', cursor: 'pointer',
       fontSize: '11px', letterSpacing: '.02em',
     });
-    b.addEventListener('click', () => { activeTab = id; openInfo = null; styleTabs(); rerender(); });
+    b.addEventListener('click', () => {
+      const from = activeTab;
+      activeTab = id; openInfo = null; styleTabs();
+      // Insights renders from its own state; the SEO/GEO tabs re-render from the last
+      // analysis exactly as before, or fall back to the idle hint when there is none yet.
+      if (id === 'insights') renderInsights(true);
+      else if (lastArgs) rerender();
+      else if (from === 'insights') showIdle();
+    });
     return b;
   };
   tabs.appendChild(mkTab('seo', '📊 SEO'));
   tabs.appendChild(mkTab('geo', '🤖 AI / GEO'));
+  tabs.appendChild(mkTab('insights', '📈 Insights'));
   wrap.appendChild(tabs);
 
   // Scroll body
@@ -1544,9 +1564,313 @@ const renderGeoTab = (body: HTMLElement, a: Analysis) => {
   body.appendChild(note);
 };
 
+// ── Insights tab (publish-time intelligence) ─────────────────────────────────
+// ADVISORY ONLY. Nothing here reads or writes the analysis, and nothing in analyze() or
+// the judge's engine reads this: the SEO/GEO score is identical with or without it.
+// Nothing is fetched until the tab is opened; every result is cached in memory for
+// ten minutes (per author, per community, per tag) and each section fails on its own.
+const AUTHOR_POSTS = 20;      // the author's recent root posts
+const PAGE = 20;              // bridge.get_ranked_posts refuses a limit above 20
+const FEED_PAGES = 3;         // a tag's feed: at most 60 newest posts (3 requests)
+// The timing tag/community may walk further, because in a busy tag 60 posts span only
+// hours (measured: #hive 11.7h, #photography 8.1h) and none of them has settled yet. It
+// walks until the settled posts cover all 24 publish hours, so the sample can be
+// spread across publish hours: #actifit needs 10 pages (~1.5 MB). #photography would need
+// 15 (~4.5 MB); the cap stops it short and the footnote then names the hours covered.
+const DEEP_PAGES = 12;
+const MIN_SETTLED = 10;       // settled posts wanted before the deep walk stops early
+const NARROW_HOURS = 16;      // a timed sample from fewer distinct publish hours is called out
+// Posts whose votes are timed: one get_active_votes each. 24 so a full day gives one post
+// per publish hour; with fewer, the hours just after "now" were always the ones dropped.
+const TIMED_POSTS = 24;
+const MAX_TAGS = 6;
+const ERROR_RETRY_MS = 61000; // just past createLoadCache's 60s error TTL
+
+/** One tag's newest-first feed. Read once and shared by the timing and tag sections. */
+interface Feed { posts: InsightPost[]; more: boolean; missing: boolean; at: number }
+// `hours`: distinct UTC publish hours timed. `capped`: the feed walk stopped with more
+// posts unread (page cap or `enough`); kept here so the footnote never pairs this timing
+// with a later re-read of the feed.
+interface VoteTiming extends VoteSummary { posts: number; hours: number[]; capped: boolean }
+
+const authorCache = createLoadCache<InsightPost[]>();
+const feedCache = createLoadCache<Feed>();
+const timingCache = createLoadCache<VoteTiming>();
+
+// Who is writing: an EDIT url that names the author (Ecency /@u/<permlink>/edit, PeakD
+// /e/@u/...), else the active HivePulse account. Read once, then kept live.
+let storedAuthor: string | null | undefined; // undefined = not read yet
+let authorReadStarted = false;
+const readStoredAuthor = () => {
+  if (authorReadStarted) return;
+  authorReadStarted = true;
+  const pick = (r: any): string | null => {
+    const u = r?.savedAccounts?.activeUsername || r?.settings?.rcUser || null;
+    return typeof u === 'string' && /^[a-z0-9][a-z0-9.-]{1,15}$/.test(u) ? u : null;
+  };
+  const read = () => chrome.storage.local.get(['savedAccounts', 'settings'], (r: any) => { storedAuthor = pick(r); renderInsights(); });
+  try {
+    read();
+    chrome.storage.onChanged.addListener((changes: any, area: string) => {
+      if (area === 'local' && (changes.savedAccounts || changes.settings)) read();
+    });
+  } catch { storedAuthor = null; }
+};
+const currentAuthor = (): string | null => authorFromPath(location.pathname) || storedAuthor || null;
+
+const loadAuthorPosts = async (author: string): Promise<InsightPost[] | null> => {
+  const r = await rpc('bridge.get_account_posts', { sort: 'posts', account: author, limit: AUTHOR_POSTS });
+  return Array.isArray(r) ? r : null;
+};
+
+type Pick = { tag: string; isCommunity: boolean } | null;
+// The timing tag's feed is read "deep"; every other tag's is not. The key carries that,
+// so the timing tag is fetched once and its tag row reuses the same feed.
+const feedKey = (tag: string, pick: Pick) => `${tag}|${pick?.tag === tag ? 'deep' : 'flat'}`;
+
+const loadFeed = async (tag: string, deep: boolean): Promise<Feed | null> => {
+  const now = Date.now();
+  let missing = false;
+  const res = await fetchPaged(async (start) => {
+    const r = await rpc('bridge.get_ranked_posts', {
+      sort: 'created', tag, limit: PAGE, ...(start ? { start_author: start.author, start_permlink: start.permlink } : {}),
+    }, (e) => (missing = isMissingTagError(e)));
+    return Array.isArray(r) ? r : null;
+  }, {
+    pageSize: PAGE, maxPages: deep ? DEEP_PAGES : FEED_PAGES, stopBefore: now - 7 * 86400000,
+    enough: deep ? (posts, pages) => {
+      if (pages < FEED_PAGES) return false;
+      const settled = settledPosts(posts, now);
+      // 22, not 24: a mid-size tag with a dead hour or two would otherwise always walk to the cap.
+      return settled.length >= MIN_SETTLED && publishHours(settled).length >= 22;
+    } : undefined,
+  });
+  if (!res) return missing ? { posts: [], more: false, missing: true, at: now } : null;
+  return { ...res, missing: false, at: now };
+};
+
+const loadVoteTiming = async (sample: InsightPost[], capped: boolean): Promise<VoteTiming | null> => {
+  const loaded: InsightPost[] = [];
+  const lists = await mapLimit(sample, 4, async (p) => {
+    const v = await rpc('condenser_api.get_active_votes', [p.author, p.permlink]);
+    if (Array.isArray(v)) { loaded.push(p); return v as VoteLike[]; }
+    return [] as VoteLike[];
+  });
+  if (sample.length && !loaded.length) return null;
+  // Coverage is over the posts whose votes were actually timed.
+  return { ...summarizeVotes(lists.flat()), posts: loaded.length, hours: publishHours(loaded), capped };
+};
+
+const timingSample = (f: Feed) => pickTimingSample(f.posts, f.at, TIMED_POSTS);
+
+// A cache entry needs (re)loading when absent, or settled and past its TTL.
+const needsLoad = (st: Loadable<unknown> | undefined): boolean =>
+  !st || (st.state !== 'loading' && Date.now() - st.at > (st.state === 'ok' ? CACHE_TTL_MS : 60000));
+
+// Feeds and votes are loaded on a debounce, so typing a tag letter by letter (hive.blog's
+// plain-text tag field) does not start a ~20-request load for every prefix. Render only
+// peeks at these caches.
+let wanted: { tags: string[]; pick: Pick } = { tags: [], pick: null };
+let loadTimer: ReturnType<typeof setTimeout> | null = null;
+const startTiming = (tag: string) => {
+  if (activeTab !== 'insights' || wanted.pick?.tag !== tag) return;
+  const f = feedCache.peek(feedKey(tag, wanted.pick));
+  if (f?.state !== 'ok' || f.value.missing) return;
+  const sample = timingSample(f.value);
+  if (sample.length >= MIN_SAMPLE) timingCache.get(tag, () => loadVoteTiming(sample, f.value.more), () => renderInsights());
+};
+const startLoads = () => {
+  // The editor may have gone (SPA navigation) during the 900ms debounce.
+  if (activeTab !== 'insights' || !document.getElementById(`${PANEL_ID}-body`)) return;
+  const { tags, pick } = wanted;
+  const all = new Set(tags.slice(0, MAX_TAGS));
+  if (pick) all.add(pick.tag);
+  for (const tag of all) {
+    const deep = pick?.tag === tag;
+    feedCache.get(feedKey(tag, pick), () => loadFeed(tag, deep), () => { renderInsights(); if (deep) startTiming(tag); });
+  }
+  if (pick) startTiming(pick.tag);
+};
+const scheduleLoads = () => {
+  if (loadTimer) clearTimeout(loadTimer);
+  loadTimer = setTimeout(() => { loadTimer = null; startLoads(); }, 900);
+};
+
+// A failed section says it will try again, so it must: re-render once the error TTL has
+// passed, which finds the entry stale and schedules the reload.
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+const scheduleRetry = () => {
+  if (retryTimer) return;
+  retryTimer = setTimeout(() => { retryTimer = null; renderInsights(); }, ERROR_RETRY_MS);
+};
+
+const money = (n: number) => !Number.isFinite(n) ? '–' : n >= 100 ? `$${Math.round(n)}` : `$${n.toFixed(2)}`;
+const muted = (html: string) => `<div style="font-size:10px;color:#94a3b8;line-height:1.5">${html}</div>`;
+const footnote = (html: string) => `<div style="font-size:9px;color:#64748b;line-height:1.5;margin-top:6px">${html}</div>`;
+const failed = (what: string) => { scheduleRetry(); return `<div style="font-size:10px;color:#fca5a5;line-height:1.5">Couldn't load ${what}. Trying again in a minute.</div>`; };
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+const renderPayoutSection = (author: string | null, community: string | null): string => {
+  let out = sectionHeader(`Typical payout${author ? ` · @${esc(author)}` : ''}`);
+  if (!author) {
+    if (storedAuthor === undefined) return out + muted('Looking up your account…');
+    return out + muted('Open HivePulse and pick your account to see your payout range.');
+  }
+  // One request, and the author does not change as you type, so no debounce.
+  const st = authorCache.get(author, () => loadAuthorPosts(author), () => renderInsights());
+  if (st.state === 'loading') return out + muted('Loading your recent posts…');
+  if (st.state === 'error') return out + failed('your recent posts');
+  const r: PayoutRange = payoutRange(st.value, author, community || undefined);
+  const freshNote = r.fresh ? ` ${plural(r.fresh, 'post')} under a day old left out.` : '';
+  if (r.tooSmall) {
+    return out + muted((r.n
+      ? `Only ${plural(r.n, 'settled root post')} found. A range needs at least ${MIN_SAMPLE}, so none is shown.`
+      : `No settled root posts found for @${esc(author)}, so there is no range to show yet.`) + freshNote);
+  }
+  out += `<div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:4px">
+      <span style="font-size:18px;font-weight:700;color:#e2e8f0">${money(r.p25)} – ${money(r.p75)}</span>
+      <span style="font-size:10px;color:#94a3b8">median <strong style="color:#cbd5e1">${money(r.median)}</strong></span>
+    </div>` +
+    muted(`Your typical post (middle half) over your last ${r.n} ${r.basis === 'paid' ? 'paid-out posts' : 'posts (paid out, or pending and over a day old)'}.${freshNote}`);
+  if (r.community && community) {
+    out += `<div style="font-size:10px;color:#cbd5e1;margin-top:5px">In ${esc(community)}: median <strong>${money(r.community.median)}</strong>` +
+      ` <span style="color:#64748b">(${plural(r.community.n, 'post')})</span></div>`;
+  }
+  return out + footnote(`An estimate from your past posts, not a prediction. HBD value; reblogs and payout-declined posts excluded.`);
+};
+
+const renderTimingSection = (pick: Pick): string => {
+  if (!pick) return sectionHeader('When votes land') + muted('Add a community or tag to see when votes land on recent posts there.');
+  const fst = feedCache.peek(feedKey(pick.tag, pick));
+  // A community title only for a real community, and only from a post actually in it:
+  // a plain tag's posts carry whatever community they were posted to.
+  const title = (pick.isCommunity && fst?.state === 'ok'
+    && (fst.value.posts as any[]).find(p => p.community === pick.tag && p.community_title)?.community_title) || '';
+  const where = title ? `${esc(title)} <span style="color:#64748b">(${esc(pick.tag)})</span>` : esc(pick.tag);
+  let out = sectionHeader(`When votes land · ${pick.isCommunity ? 'community' : 'tag'}`) +
+    `<div style="font-size:10px;color:#cbd5e1;margin:-3px 0 7px">${where}</div>`;
+  if (!fst || fst.state === 'loading') return out + muted('Reading recent posts…');
+  if (fst.state === 'error') return out + failed('recent posts');
+  const feed = fst.value;
+  if (feed.missing) return out + muted(pick.isCommunity ? `No such community: ${esc(pick.tag)}.` : `No posts in #${esc(pick.tag)} yet, so there are no votes to time.`);
+  const sample = timingSample(feed);
+  if (sample.length < MIN_SAMPLE) {
+    const cut = feed.at - SETTLE_HOURS * 3600000;
+    const fresh = feed.posts.some(p => parseHiveTime(p.created) > cut);
+    return out + muted(fresh
+      ? 'Posts here are still collecting votes; not enough settled posts yet.'
+      : 'Too few posts here to show when votes land.');
+  }
+  const tst = timingCache.peek(pick.tag);
+  if (!tst || tst.state === 'loading') return out + muted('Reading votes on recent posts…');
+  if (tst.state === 'error') return out + failed('recent votes');
+  const t = tst.value;
+  const win = t.valueWindow;
+  if (!win || !t.countWindow || t.votes === 0) return out + muted(`No votes found on ${plural(t.posts, 'recent post')} here yet.`);
+  // Two strips on one axis: vote VALUE (tall, orange window) and vote COUNT (thin, blue
+  // window). Value alone let one whale's schedule pass for the community's.
+  const strip = (vals: number[], w: BestWindow, on: string, height: number, unit: string) => {
+    const max = Math.max(...vals), total = vals.reduce((a, x) => a + x, 0);
+    const inW = (h: number) => ((h - w.start + 24) % 24) < w.width;
+    const bars = vals.map((v, h) => {
+      const pct = max > 0 ? Math.max(4, Math.round((v / max) * 100)) : 4;
+      const col = inW(h) ? on : v > 0 ? '#475569' : '#1e293b';
+      return `<div title="${String(h).padStart(2, '0')}:00 UTC · ${Math.round((v / total) * 100)}% of ${unit}" style="flex:1;height:${pct}%;background:${col};border-radius:1px 1px 0 0"></div>`;
+    }).join('');
+    return `<div style="display:flex;align-items:flex-end;gap:1px;height:${height}px">${bars}</div>`;
+  };
+  const axis = [0, 6, 12, 18].map(h =>
+    `<span style="position:absolute;left:${(h / 24) * 100}%">${String(h).padStart(2, '0')}</span>`).join('') +
+    `<span style="position:absolute;right:0">UTC</span>`;
+  const legend = (c: string, l: string) => `<span style="display:inline-flex;align-items:center;gap:3px"><span style="width:7px;height:7px;border-radius:1px;background:${c}"></span>${l}</span>`;
+  const h = timingHeadline(t, -new Date().getTimezoneOffset());
+  out += `<div style="background:#0f172a;border:1px solid #334155;border-radius:6px;padding:4px 4px 0">
+      ${strip(t.value, win, '#f97316', 34, t.weighted ? 'vote value' : 'votes')}
+      ${t.weighted ? `<div style="height:2px"></div>${strip(t.counts, t.countWindow, '#38bdf8', 12, 'votes')}` : ''}
+    </div>
+    <div style="position:relative;height:11px;font-size:9px;color:#64748b;margin:3px 4px 2px">${axis}</div>
+    ${t.weighted ? `<div style="display:flex;gap:10px;font-size:9px;color:#64748b;margin:0 4px 6px">${legend('#f97316', 'vote value')}${legend('#38bdf8', 'number of votes')}</div>` : '<div style="height:4px"></div>'}
+    ${h.lines.map((l, i) => `<div style="font-size:${i ? 10 : 11}px;color:${i ? '#94a3b8' : '#e2e8f0'};line-height:1.5">${esc(l)}</div>`).join('')}
+    ${h.curator ? `<div style="font-size:10px;color:#fbbf24;line-height:1.5;margin-top:3px">${esc(h.curator)}</div>` : ''}`;
+  const small = t.votes < 50 || t.posts < MIN_SETTLED ? ' Small sample: treat as a rough hint.' : '';
+  // Votes cluster soon after posting. A sample spread over a day of publish hours cancels
+  // that out; a narrow one cannot, so name the hours it covers (a list, not a from-to
+  // range: the posts can be days apart and the hours can wrap midnight).
+  const covered = `only ${t.hours.length} of 24 publish hours are covered (${t.hours.map(h => String(h).padStart(2, '0')).join(', ')} UTC)`;
+  const spread = t.hours.length >= NARROW_HOURS
+    ? ' Posts are spread across the hours they were published, so this is not just when people post.'
+    : ` ${t.capped ? 'Busy here: ' : ''}${covered[0].toUpperCase() + covered.slice(1)}, and votes cluster soon after posting, so this partly mirrors when those posts went up.`;
+  return out + footnote(`From ${t.votes} votes on ${plural(t.posts, 'recent post')} here, each at least a day old${t.weighted ? ', weighted by vote value' : ''}.${spread}${small}`);
+};
+
+const HINT_STYLE: Record<string, [string, string]> = {
+  trending: ['#f97316', 'trending'], busy: ['#34d399', 'busy'], steady: ['#94a3b8', 'steady'], quiet: ['#64748b', 'quiet'],
+};
+
+const renderTagSection = (tags: string[], pick: Pick): string => {
+  let out = sectionHeader('Your tags · last 7 days');
+  if (!tags.length) return out + muted('Add tags to see how active each one is and what posts there typically earn.');
+  const rows = tags.slice(0, MAX_TAGS).map(tag => {
+    const st = feedCache.peek(feedKey(tag, pick));
+    let cells: string;
+    if (!st || st.state === 'loading') cells = `<span style="color:#64748b">…</span>`;
+    else if (st.state === 'error') { scheduleRetry(); cells = `<span style="color:#fca5a5">couldn't load</span>`; }
+    else if (st.value.missing) cells = `<span style="color:#64748b">no posts yet</span>`;
+    else {
+      const s = tagStats(tag, st.value.posts, st.value.at, { more: st.value.more, trending: !!trendingTags?.includes(tag) });
+      const [hc, hl] = HINT_STYLE[s.hint];
+      const activity = s.capped ? `${s.count}+ in ${s.spanDays < 1 ? `${Math.max(1, Math.round(s.spanDays * 24))}h` : `${s.spanDays.toFixed(1)}d`}` : `${s.count} posts`;
+      cells = `<span style="color:#cbd5e1">${activity}</span>` +
+        `<span style="color:#cbd5e1;width:44px;text-align:right">${s.count ? money(s.medianPayout) : '–'}</span>` +
+        `<span style="color:${hc};width:50px;text-align:right;font-weight:600">${hl}</span>`;
+    }
+    return `<div style="display:flex;align-items:center;gap:6px;font-size:10px;margin-bottom:4px">
+      <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#e2e8f0">#${esc(tag)}</span>${cells}</div>`;
+  }).join('');
+  out += `<div style="display:flex;gap:6px;font-size:9px;color:#64748b;margin-bottom:4px"><span style="flex:1">tag</span><span>posts</span><span style="width:44px;text-align:right">median</span><span style="width:50px;text-align:right">activity</span></div>` + rows;
+  const more = tags.length > MAX_TAGS ? ` Showing the first ${MAX_TAGS} tags.` : '';
+  return out + footnote(`From up to ${PAGE * FEED_PAGES} newest posts per tag (more for the community/tag used for vote timing). Median is paid-out plus pending payout per post.${more}`);
+};
+
+let insightsSig = '';
+function renderInsights(force = false) {
+  if (activeTab !== 'insights') return;
+  const body = document.getElementById(`${PANEL_ID}-body`);
+  if (!body) return;
+  readStoredAuthor();
+  try {
+    const tags = lastInputs?.tags?.length ? lastInputs.tags : getTags();
+    const author = currentAuthor();
+    const pick = pickCommunity(tags, location.href);
+    wanted = { tags, pick };
+    const keys = new Set(tags.slice(0, MAX_TAGS));
+    if (pick) keys.add(pick.tag);
+    const timingStale = !!pick && (() => {
+      const f = feedCache.peek(feedKey(pick.tag, pick));
+      return f?.state === 'ok' && !f.value.missing && timingSample(f.value).length >= MIN_SAMPLE && needsLoad(timingCache.peek(pick.tag));
+    })();
+    if (timingStale || [...keys].some(t => needsLoad(feedCache.peek(feedKey(t, pick))))) scheduleLoads();
+    const html =
+      `<div data-hp-insights style="font-size:9px;color:#64748b;line-height:1.5;margin-bottom:8px">Advisory only. Nothing here changes your SEO or GEO score.</div>` +
+      `<div>${renderPayoutSection(author, pick?.tag ?? null)}</div>` +
+      `<div style="border-top:1px solid #334155;padding-top:10px;margin-top:10px">${renderTimingSection(pick)}</div>` +
+      `<div style="border-top:1px solid #334155;padding-top:10px;margin-top:10px">${renderTagSection(tags, pick)}</div>`;
+    // The panel re-renders on every debounced keystroke; skip identical output so the
+    // scroll position is kept and nothing flickers.
+    if (!force && html === insightsSig && body.querySelector('[data-hp-insights]')) return;
+    insightsSig = html;
+    body.innerHTML = html;
+  } catch (e) {
+    console.error('[HivePulse] Insights error:', e);
+    body.innerHTML = failed('insights');
+  }
+}
+
 // ── renderPanel ──────────────────────────────────────────────────────────────
 function renderPanel(a: Analysis, keyword: string, isAutoDetected: boolean, onKeyword: (kw: string) => void) {
   lastArgs = { a, kw: keyword, auto: isAutoDetected, onKw: onKeyword };
+  // Insights does not use the analysis at all; it only shares the panel.
+  if (activeTab === 'insights') { renderInsights(); return; }
   const body = document.getElementById(`${PANEL_ID}-body`);
   if (!body) return;
   body.innerHTML = '';
@@ -1556,6 +1880,7 @@ function renderPanel(a: Analysis, keyword: string, isAutoDetected: boolean, onKe
 }
 
 const showIdle = () => {
+  if (activeTab === 'insights') { renderInsights(); return; }
   const body = document.getElementById(`${PANEL_ID}-body`);
   if (body) body.innerHTML = `<div style="color:#94a3b8;font-size:11px;text-align:center;padding:10px 0">Start writing to see analysis…</div>`;
 };

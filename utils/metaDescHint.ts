@@ -14,13 +14,17 @@ export const metaDescNote = (raw: string, onPeakd: boolean): string => {
   if (!len) return '';
   const notes: string[] = [];
   if (raw.length !== len) {
-    notes.push(`spaces at the start or end don't count (your editor may show ${raw.length})`);
+    notes.push(`spaces or line breaks at the start or end don't count (your editor may show ${raw.length})`);
   }
-  if (onPeakd) {
-    if (len >= 50 && len < 120) {
-      notes.push('PeakD turns red past 120 but still publishes, and 120–160 scores full marks');
-    } else if (raw.length > 120 && len <= 160) {
-      notes.push("PeakD's red past 120 is only a guide, it still publishes");
+  // Only for a description long enough to be in the scoring range where PeakD's counter
+  // matters: under 50 the base hint already says "too short", over 160 it says "may truncate".
+  if (onPeakd && len >= 50 && len <= 160) {
+    const fullMarks = len < 120 ? ', and 120–160 scores full marks' : '';
+    if (raw.length > 120) {
+      // PeakD's counter (raw length) is already red.
+      notes.push(`PeakD's red past 120 is only a guide, it still publishes${fullMarks}`);
+    } else if (len < 120) {
+      notes.push(`PeakD turns red past 120 but still publishes${fullMarks}`);
     }
   }
   return notes.join(' · ');

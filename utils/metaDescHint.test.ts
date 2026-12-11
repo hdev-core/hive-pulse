@@ -21,7 +21,7 @@ describe('metaDescNote', () => {
   // The Discord report: PeakD counted 120, the panel 119, because of a trailing space.
   it('explains a trailing space and quotes the count the editor shows', () => {
     const note = metaDescNote(text(119) + ' ', false);
-    expect(note).toContain("spaces at the start or end don't count");
+    expect(note).toContain("spaces or line breaks at the start or end don't count");
     expect(note).toContain('your editor may show 120');
   });
 
@@ -54,6 +54,17 @@ describe('metaDescNote', () => {
   it('on PeakD, no PeakD note for a too-short or over-160 description', () => {
     expect(metaDescNote(text(30), true)).toBe('');
     expect(metaDescNote(text(170), true)).toBe('');
+    // Too short, padded past PeakD's 120 with line breaks: only the edge-space note, since the
+    // base hint already says "too short" and "only a guide" would contradict it.
+    expect(metaDescNote(text(30) + '\n'.repeat(100), true))
+      .toBe("spaces or line breaks at the start or end don't count (your editor may show 130)");
+  });
+
+  // PeakD's counter (raw length) is already red, but the trimmed text is short of 120.
+  it('on PeakD, raw past 120 but trimmed under 120: says the red is a guide AND where full marks start', () => {
+    expect(metaDescNote(text(118) + '   ', true)).toBe(
+      "spaces or line breaks at the start or end don't count (your editor may show 121)" +
+      " · PeakD's red past 120 is only a guide, it still publishes, and 120–160 scores full marks");
   });
 });
 
@@ -68,7 +79,8 @@ describe('isPeakdHost', () => {
   });
 });
 
-describe('the score is unchanged', () => {
+// The panel side of this is guarded by the compose.ts wiring tests below (analyze() trims first).
+describe('the judge ignores edge spaces', () => {
   it('the judge scores a description the same with or without edge spaces', () => {
     const body = '## Heading\n\n' + 'Plain words in a sentence here. '.repeat(40);
     const clean = judgeAnalyze(body, 'A Title For Testing Meta Descriptions', ['hive'], text(119), 'title');
@@ -97,6 +109,8 @@ describe('compose.ts wiring', () => {
     const start = composeSrc.indexOf('const getMetaDescription = ');
     const fn = composeSrc.slice(start, composeSrc.indexOf('\n};', start));
     expect(fn).not.toMatch(/return [\w.]+\.value\.trim\(\)/);
+    // Both return sites: the selector loop and the Ecency step-2 fallback.
     expect(fn).toContain('return el.value;');
+    expect(fn).toContain('return ta.value;');
   });
 });

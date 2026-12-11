@@ -1,6 +1,7 @@
 import { AccountStats, HiveNotification, HiveNotificationType, TransferRecord, TrendingPost, TrendingCommunity } from '../types';
 import type { HeTransferRow } from './hiveEngineHelpers';
 import { HIVE_RPC_NODES, FYP_API_BASE, BALANCE_API_BASE, HAF_STATS_API_BASE } from '../constants';
+import { SUPPORTER_FILTER_LOW, SUPPORTER_FILTER_HIGH, rshareRate, type LatestPost } from './supporters';
 
 const DEFAULT_HIVE_RPC_NODE = HIVE_RPC_NODES[0];
 
@@ -1445,4 +1446,84 @@ export const fetchSentTokenTransfers = async (
   } catch {
     return null;
   }
+};
+
+// ── Supporters ──────────────────────────────────────────────────────────────
+// Network half of the supporter dashboard; the logic lives in utils/supporters.ts.
+
+type NodeSettings = { hiveRpcNode?: string; customHiveRpcNodes?: string[]; autoSwitchHiveNode?: boolean };
+
+/**
+ * One page of `username`'s history filtered to effective_comment_vote (op 72), oldest
+ * first. Throws on a node error so the caller can tell a failure from an empty window.
+ */
+export const fetchSupporterHistoryPage = async (
+  username: string,
+  start: number,
+  limit: number,
+  settings?: NodeSettings,
+): Promise<unknown[]> => {
+  const { primary, fallback, autoSwitch } = getHiveNodes(settings);
+  const data = await rpcFetchWithFallback(
+    { jsonrpc: '2.0', method: 'condenser_api.get_account_history',
+      params: [username, start, limit, SUPPORTER_FILTER_LOW, SUPPORTER_FILTER_HIGH], id: 1 },
+    primary, fallback, autoSwitch
+  );
+  if (data?.error) throw new Error(data.error.message || 'Hive node rejected the account-history request');
+  if (!Array.isArray(data?.result)) throw new Error('Hive node returned no account history');
+  return data.result;
+};
+
+/** HBD per rshare at the current reward-pool rate; see utils/supporters.ts. */
+export const fetchVoteValueRate = async (settings?: NodeSettings): Promise<number> => {
+  const { primary, fallback, autoSwitch } = getHiveNodes(settings);
+  const [fund, median] = await Promise.all([
+    rpcFetchWithFallback({ jsonrpc: '2.0', method: 'condenser_api.get_reward_fund', params: ['post'], id: 1 }, primary, fallback, autoSwitch),
+    rpcFetchWithFallback({ jsonrpc: '2.0', method: 'condenser_api.get_current_median_history_price', params: [], id: 2 }, primary, fallback, autoSwitch),
+  ]);
+  return rshareRate(fund?.result, median?.result);
+};
+
+/** The account's newest root posts (not reblogs), up to `limit` (bridge's maximum is 20). */
+export const fetchRecentPosts = async (
+  account: string,
+  observer: string,
+  settings?: NodeSettings,
+  limit = 20,
+): Promise<LatestPost[]> => {
+  const { primary, fallback, autoSwitch } = getHiveNodes(settings);
+  const data = await rpcFetchWithFallback(
+    { jsonrpc: '2.0', method: 'bridge.get_account_posts',
+      params: { sort: 'posts', account, limit, observer }, id: 1 },
+    primary, fallback, autoSwitch
+  );
+  if (data?.error) throw new Error(data.error.message || 'Could not read their recent posts');
+  return Array.isArray(data?.result) ? data.result : [];
+};
+
+/**
+ * Whether `voter` has a vote on author/permlink, read from consensus state. bridge caps
+ * `active_votes` at 1000 entries, so a popular post can hide the user's vote there.
+ * list_votes by_comment_voter starting at the exact key returns that vote first if it exists.
+ */
+export const hasVoted = async (
+  author: string,
+  permlink: string,
+  voter: string,
+  settings?: NodeSettings,
+): Promise<boolean> => {
+  // Account names on chain are lowercase; a mixed-case stored name would never match.
+  author = author.toLowerCase();
+  voter = voter.toLowerCase();
+  const { primary, fallback, autoSwitch } = getHiveNodes(settings);
+  const data = await rpcFetchWithFallback(
+    { jsonrpc: '2.0', method: 'database_api.list_votes',
+      params: { start: [author, permlink, voter], limit: 1, order: 'by_comment_voter' }, id: 1 },
+    primary, fallback, autoSwitch
+  );
+  if (data?.error || !Array.isArray(data?.result?.votes)) {
+    throw new Error(data?.error?.message || 'Could not check for an existing vote');
+  }
+  const v = data.result.votes[0];
+  return !!v && v.author === author && v.permlink === permlink && v.voter === voter;
 };

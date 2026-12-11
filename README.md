@@ -46,6 +46,8 @@ Every transaction is signed locally through **Hive Keychain** — no keys are ev
 
 ### 5. Notifications & Feeds
 *   **Hive blockchain notifications** — replies, mentions, follows, transfers, delegations and reblogs — with a badge, desktop notifications, filtering by type, and deep links that open in *your* preferred frontend.
+*   **Supporters (Pulse → Supporters):** see who backs your posts and comments over the last 30 or 90 days, sorted by estimated vote value (or by vote count), whether you have voted them back, and a gentle list of regulars you haven't seen lately. **Vote back** upvotes a supporter's latest post (25 / 50 / 100%) through Hive Keychain, and **Copy my top supporters** puts a short thank-you list on your clipboard.
+    *   Read from your own account history (`effective_comment_vote`, one filtered request per 1,000 votes, at most 10). Values are the gross vote value (author + curators): each vote's rshares at today's reward-pool rate and median price, so they are estimates, not what was paid. Votes below the dust threshold count as votes worth $0. Self-votes are left out and downvotes are not counted as support. Vote back skips posts past their payout time or already voted (checked against chain state before signing). Results are cached for 10 minutes per account and window.
 *   **✨ For You feed:** a personalized stream powered by HAF FYP, alongside the classic **Trending / Hot / New** and **Communities** tabs.
 
 ### 6. The Nexus (Frontend Switcher)

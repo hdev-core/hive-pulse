@@ -1,5 +1,5 @@
 import { BAR_MAX, BAR_TICKS, barFillPct, barTickPos } from './utils/wordBar';
-import { scanChipTags, chipLabel, CHIP_CLOSE_SEL } from './utils/tagScan';
+import { scanChipTags, chipLabel, selectTags, CHIP_CLOSE_SEL } from './utils/tagScan';
 import { createKeywordSession } from './utils/focusKeyword';
 import { metaDescNote, isPeakdHost } from './utils/metaDescHint';
 // Insights tab (advisory, never scored): the pure data logic lives in utils so it can be tested.
@@ -383,9 +383,8 @@ const getTags = (): string[] => {
   for (const el of document.querySelectorAll<HTMLInputElement>('input[class*="tag" i], input[placeholder*="tag" i]')) {
     el.value.split(/[\s,]+/).forEach(add);
   }
-  for (const sel of document.querySelectorAll<HTMLSelectElement>('select')) {
-    if (sel.value) add(sel.value);
-  }
+  // Community ids only - see selectTags for the phantoms other selects made (PeakD "#11", Actifit "split").
+  selectTags(document).forEach(add);
   return [...seen].slice(0, 10);
 };
 

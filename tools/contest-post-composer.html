@@ -69,6 +69,27 @@ const PRESETS = {
     description: 'HivePulse 1.20.0: see who upvotes you, vote back without wasting a vote, learn when votes land, and stop memo-less exchange sends.',
     draft:       '../enhancements/v1.20.0-post-body.md',
   },
+  // Publishing week 20's results and opening week 21. Nine qualifying entries, seven tied on
+  // 200/200, so the seven split the whole 600 pool (85.714 each). Referral + X prize paid.
+  // Nothing carries, so week 21 is back to the base tiers (300 at five, 150 at three).
+  // Publishing week 21's results and opening week 22. Six entrants, all on 200/200, so the
+  // 300 pool splits six ways at 50 each; X prize to @nabbas0786; no referral; no carry.
+  week22: {
+    title:       'Hive SEO Contest Week 22: 6 Perfect Posts Split 300 HIVE 🎉',
+    permlink:    'hivepulse-seo-contest-week-21-results-week-22-open',
+    community:   'hive-177727',
+    tags:        'hivepulse seo contest hive writing',
+    description: 'Six writers entered HivePulse SEO Contest week 21 and all six scored 200/200, so 300 HIVE split six ways. Week 22 is open until 29 December.',
+    draft:       '../enhancements/week22-post-body.md',
+  },
+  week21: {
+    title:       'Hive SEO Contest Week 21: How 7 Perfect Posts Split 600 HIVE 🎉',
+    permlink:    'hivepulse-seo-contest-week-20-results-week-21-open',
+    community:   'hive-177727',
+    tags:        'hivepulse seo contest hive writing',
+    description: 'Nine writers entered week 20 of the HivePulse SEO contest and seven scored a perfect 200/200, so all seven share 600 HIVE. Week 21 is open now.',
+    draft:       '../enhancements/week21-post-body.md',
+  },
   // Publishing week 19's results and opening week 20. Four entrants, all on 200/200, one
   // short of five (the fifth published 50 minutes late), so no pool paid; referral + X prize
   // paid. Announces the 3-4 entrant half-pool tier, live from week 20.
@@ -181,7 +202,7 @@ const PRESETS = {
 
 // ⬇ THE ONLY LINE TO CHANGE between rounds.
 // A ?preset=<key> in the URL overrides it (used for one-off posts such as release notes).
-const ROUND = PRESETS[new URLSearchParams(location.search).get('preset')] || PRESETS.week20;
+const ROUND = PRESETS[new URLSearchParams(location.search).get('preset')] || PRESETS.week22;
 
 const DRAFT_URL = ROUND.draft;
 const RPC = 'https://api.hive.blog';

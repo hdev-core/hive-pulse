@@ -120,36 +120,48 @@
    if the stated total does not match the sum of the transfers.
    ══════════════════════════════════════════════════════════════════════════════ */
 const ROUND = {
-  label:  'Week 19 - X prize only (referrals already sent)',
-  window: '1 December - 8 December 2026, 12:00 UTC',
-  post:   'https://actifit.io/hive-177727/@hdev/hivepulse-seo-contest-week-18-results-week-19-open',
-  // Four qualifying entrants against a published minimum of five, so under the week 19 post
-  // ("Fewer than 5: Nothing - the pool stays at 600 for week 20") NO prizes are paid and the
-  // pool carries (capped at +300) into week 20. The 3-4 entrant partial payout starts in
-  // week 20 and does NOT apply here. @vaneex published 12:50 UTC on 8 Dec, after the close:
-  // outside the window, not curated. Archived in contest-results-week19.csv.
-  // Rule 7 pays a referral "when your entry qualifies", independent of the pool: @jaybee2
-  // (new to the contest, account created by @nursejoe on 3 Dec) named @nursejoe and scored
-  // 200/200. Referrals SENT 8 Dec 13:57 UTC (verified on chain). X prize: @nabbas0786 6 likes
-  // vs @itx.wardah 1, counted by the owner on 8 Dec; paid even though the pool was not.
-  expectedTotal: 50,
-  memoTag: 'HivePulse week 19',
+  label:  'Week 21 - 300 HIVE split six ways + X prize',
+  window: '15 December - 22 December 2026, 12:00 UTC',
+  post:   'https://actifit.io/hive-177727/@hdev/hivepulse-seo-contest-week-21-results-week-22-open',
+  // Six qualifying entries (5-9 tier, 300 base, nothing carried: week 20 paid in full),
+  // slots 150 / 100 / 50. All six tied on a perfect 100/100, so under "ties split the slots
+  // they span" the six share all 300 equally: 50 HIVE each, exactly 300.000.
+  // No referral declared (@nursejoe's "?referral=nursejoe" is Ecency's share-link param).
+  // X prize: @nabbas0786 9 (5 likes, 4 reposts, 0 replies) vs @itx.wardah 0, both quoting
+  // status 2132872389252038747; counted 22 Dec ~15:20 UTC via a public mirror,
+  // OWNER TO CONFIRM BY HAND before sending. Archived in contest-results-week21.csv.
+  expectedTotal: 350,
+  memoTag: 'HivePulse SEO Contest week 21',
 };
 
 const CURATION = [
-  { place:'qualified', seo:100, geo:100, author:'nursejoe',   permlink:'health-condition-and-marriage-5-honest-truths-to-knowguide' },
-  { place:'qualified', seo:100, geo:100, author:'nabbas0786', permlink:'splinterlands-battle-why-did-i-lose-in-6-rounds-review' },
-  { place:'qualified', seo:100, geo:100, author:'jaybee2',    permlink:'being-alone-is-powerful-5-best-truths-nobody-tells-you' },
-  { place:'qualified', seo:100, geo:100, author:'itx.wardah', permlink:'best-but-last-shopping-day--found-all-3-outfits-today' },
+  { place:'1st (tied)', seo:100, geo:100, author:'itx.wardah',  permlink:'best-month-wise-glimpsmy-2026-recap-in-two-post-tqfiz0' },
+  { place:'1st (tied)', seo:100, geo:100, author:'praise1',     permlink:'what-is-overthinking-best-7-signs-and-how-to-stop-it-best' },
+  { place:'1st (tied)', seo:100, geo:100, author:'jaybee2',     permlink:'how-to-stop-procrastinating-7-powerful-ways-that-really-work' },
+  { place:'1st (tied)', seo:100, geo:100, author:'nabbas0786',  permlink:'how-did-aurelia-beat-my-team-47-mana-15-round-battle' },
+  { place:'1st (tied)', seo:100, geo:100, author:'fnzcmd',      permlink:'why-i-cant-run-local-qwen4-at-256k-on-my-gpu-2026' },
+  { place:'1st (tied)', seo:100, geo:100, author:'nursejoe',    permlink:'dear-me-in-2026-i-did-not-have-it-all-figured-outbest' },
 ];
 
-// The two referral transfers (25 -> @nursejoe, 25 -> @jaybee2) were SENT 8 Dec 13:57 UTC,
-// block 112,346,114, tx 58e8ed1a49. They are removed here because "Send rewards" broadcasts
-// EVERY row below - the "SENT" pill is a warning only and does not skip anything.
 const PAYMENTS = [
-  { to:'nabbas0786', amount:50,
-    parts:[['X prize - most engaged quote-retweet of the week 19 announcement', 50]],
-    memo:'HivePulse week 19: 50 HIVE X prize. Your quote-retweet of the week 19 announcement drew the most engagement (6 likes). Thank you for spreading the word. Week 20 is open, and three entries now pay.' },
+  { to:'nabbas0786', amount:100,
+    parts:[['1st place, tied six ways - 1/6 of 300', 50], ['X prize - most engaged quote-retweet of the week 21 announcement', 50]],
+    memo:'HivePulse SEO Contest week 21: 1st place, tied six ways (SEO 100 / GEO 100) = 50 HIVE, plus the 50 HIVE X prize for the most engaged quote-retweet = 100 HIVE. Week 22 is open.' },
+  { to:'itx.wardah', amount:50,
+    parts:[['1st place, tied six ways - 1/6 of 300', 50]],
+    memo:'HivePulse SEO Contest week 21: 1st place, tied six ways (SEO 100 / GEO 100) = 50 HIVE, a 1/6 share of the 300 HIVE pool. Week 22 is open.' },
+  { to:'praise1', amount:50,
+    parts:[['1st place, tied six ways - 1/6 of 300', 50]],
+    memo:'HivePulse SEO Contest week 21: 1st place, tied six ways (SEO 100 / GEO 100) = 50 HIVE, a 1/6 share of the 300 HIVE pool. Week 22 is open.' },
+  { to:'jaybee2', amount:50,
+    parts:[['1st place, tied six ways - 1/6 of 300', 50]],
+    memo:'HivePulse SEO Contest week 21: 1st place, tied six ways (SEO 100 / GEO 100) = 50 HIVE, a 1/6 share of the 300 HIVE pool. Week 22 is open.' },
+  { to:'fnzcmd', amount:50,
+    parts:[['1st place, tied six ways - 1/6 of 300', 50]],
+    memo:'HivePulse SEO Contest week 21: 1st place, tied six ways (SEO 100 / GEO 100) = 50 HIVE, a 1/6 share of the 300 HIVE pool. Week 22 is open.' },
+  { to:'nursejoe', amount:50,
+    parts:[['1st place, tied six ways - 1/6 of 300', 50]],
+    memo:'HivePulse SEO Contest week 21: 1st place, tied six ways (SEO 100 / GEO 100) = 50 HIVE, a 1/6 share of the 300 HIVE pool. Week 22 is open.' },
 ];
 
 /* ══════════════════════════════════════════════════════════════════════════════ */
@@ -157,6 +169,7 @@ const PAYMENTS = [
 const RPC = 'https://api.hive.blog';
 const $ = id => document.getElementById(id);
 const fmt = n => Number(n).toFixed(3);
+const milli = n => Math.round(Number(n) * 1000);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const acct = () => $('acct').value.trim().toLowerCase();
 
@@ -183,15 +196,17 @@ function selfCheck(){
   const seen = new Set();
   for (const p of PAYMENTS){
     const sum = p.parts.reduce((a,[,v]) => a+v, 0);
-    if (sum !== p.amount) errs.push(`@${p.to}: parts sum to ${sum} but amount says ${p.amount}`);
+    // Compared in milli-HIVE: 85.714 + 25 is not exactly 110.714 in floating point, and a
+    // split pool (week 20: 600 / 7) is the first round whose amounts are not whole numbers.
+    if (milli(sum) !== milli(p.amount)) errs.push(`@${p.to}: parts sum to ${fmt(sum)} but amount says ${fmt(p.amount)}`);
     if (seen.has(p.to)) errs.push(`@${p.to} appears twice — merge into one transfer`);
     seen.add(p.to);
     if (!p.memo || p.memo.length > 2000) errs.push(`@${p.to}: memo missing or too long`);
     if (p.amount <= 0) errs.push(`@${p.to}: non-positive amount`);
   }
   const total = PAYMENTS.reduce((a,p) => a+p.amount, 0);
-  if (total !== ROUND.expectedTotal)
-    errs.push(`transfers sum to ${total} HIVE but expectedTotal says ${ROUND.expectedTotal}`);
+  if (milli(total) !== milli(ROUND.expectedTotal))
+    errs.push(`transfers sum to ${fmt(total)} HIVE but expectedTotal says ${ROUND.expectedTotal}`);
   for (const c of CURATION)
     if (!c.author || !c.permlink) errs.push('a curation target is missing author or permlink');
 
@@ -336,40 +351,56 @@ $('btnCurate').onclick = async () => {
     return alert('Vote state is unknown for: ' + unknown.map(c => '@'+c.author).join(', ') +
       '. Re-check on-chain state. Refusing to guess.');
 
-  const ops = [];
-  const skipped = [];
-  for (const c of CURATION){
+  // Hive consensus allows an account at most 5 custom_json operations PER BLOCK, and every
+  // reblog is one. Week 20 curated nine posts in one transaction and the node rejected it
+  // ("already submitted 5 custom json operation(s) this block"). So curation goes out in
+  // batches of at most 5 posts, each batch one atomic transaction, and the next batch waits
+  // for a new block. One Keychain prompt per batch.
+  const BATCH = 5, BLOCK_WAIT_MS = 4000;
+  const skipped = CURATION.filter(c => c._voted).map(c => '@'+c.author);
+  const opsFor = c => {
+    const ops = [];
     // Skip the VOTE where one is already on chain: a repeat vote at the same weight is
-    // rejected and would fail this whole atomic transaction. The reblog still goes out,
-    // because a duplicate reblog is a custom_json the frontends ignore, it cannot fail
-    // consensus, and reblogs are not tracked separately here.
-    if (c._voted) skipped.push('@'+c.author);
-    else ops.push(['vote', {voter:me, author:c.author, permlink:c.permlink, weight}]);
+    // rejected and would fail the whole batch. The reblog still goes out: a duplicate
+    // reblog is ignored by frontends and cannot fail consensus.
+    if (!c._voted) ops.push(['vote', {voter:me, author:c.author, permlink:c.permlink, weight}]);
     ops.push(['custom_json', {
       required_auths: [], required_posting_auths: [me], id: 'follow',
       json: JSON.stringify(['reblog', {account:me, author:c.author, permlink:c.permlink}])
     }]);
-  }
+    return ops;
+  };
+  const batches = [];
+  for (let i = 0; i < CURATION.length; i += BATCH) batches.push(CURATION.slice(i, i + BATCH));
+  const total = CURATION.reduce((a, c) => a + opsFor(c).length, 0);
 
-  if (!ops.length) return alert('Nothing to do - everything is already voted.');
+  if (!total) return alert('Nothing to do - everything is already voted.');
 
   const summary = CURATION.map(c => c._voted
     ? `  reblog only (already voted)  @${c.author}/${c.permlink}`
     : `  vote ${pct}% + reblog  @${c.author}/${c.permlink}`).join('\n')
     + (skipped.length ? `\n\nVote skipped for ${skipped.join(', ')} — already on chain.` : '');
-  if (!confirm(`Broadcast ${ops.length} operations as @${me} with your POSTING key?\n\n${summary}\n\nThis is one atomic transaction.`)) return;
+  if (!confirm(`Broadcast ${total} operations as @${me} with your POSTING key?\n\n${summary}\n\n`
+    + `Sent as ${batches.length} transaction(s) of at most ${BATCH} posts (Hive allows 5 reblogs per block), so Keychain asks ${batches.length} time(s).`)) return;
 
   $('btnCurate').disabled = true; pill('curStatus','wait','broadcasting…');
-  log(`Broadcasting ${ops.length} curation ops as @${me}…`);
-  const r = await broadcast(ops, 'Posting');
-  if (r.success){
-    pill('curStatus','ok','done');
-    log('Curation broadcast OK. tx ' + (r.result?.id || '(id not returned)'), 'ok');
-  } else {
-    pill('curStatus','no','failed');
-    log('Curation FAILED: ' + (r.message || r.error || 'unknown'), 'err');
-    $('btnCurate').disabled = false;
+  let failed = false;
+  for (let b = 0; b < batches.length; b++){
+    const ops = batches[b].flatMap(opsFor);
+    if (b) await new Promise(res => setTimeout(res, BLOCK_WAIT_MS));
+    log(`Batch ${b+1}/${batches.length}: broadcasting ${ops.length} curation ops as @${me}…`);
+    const r = await broadcast(ops, 'Posting');
+    if (r.success){
+      log(`Batch ${b+1}/${batches.length} OK (${batches[b].map(c => '@'+c.author).join(', ')}). tx ` + (r.result?.id || '(id not returned)'), 'ok');
+    } else {
+      log(`Batch ${b+1}/${batches.length} FAILED: ` + (r.message || r.error || 'unknown')
+        + '. Earlier batches stand. Re-check on-chain state, then press the button again: voted posts are skipped.', 'err');
+      failed = true;
+      break;
+    }
   }
+  pill('curStatus', failed ? 'no' : 'ok', failed ? 'failed' : 'done');
+  if (failed) $('btnCurate').disabled = false;
   checkState();
 };
 

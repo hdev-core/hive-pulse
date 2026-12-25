@@ -210,15 +210,24 @@ export const NotificationList: React.FC<NotificationListProps> = ({ username, se
   const sentinelStallRef   = useRef({ len: -1, stalls: 0 });
   const autoLoadCountRef   = useRef(0);
 
+  /** Bumped per first-page load, so a slower response from an earlier load is ignored. */
+  const bridgeGenerationRef = useRef(0);
+
   const loadNotifications = useCallback(async (isInitial = true) => {
     if (!username) return;
-    if (isInitial) { setLoading(true); setLastId(null); }
+    // With no cursor there is no "next" page: the request would fetch page one again. The
+    // auto-load effect did exactly that on mount, alongside the real first load, and when
+    // its response landed second every notification was listed twice.
+    if (!isInitial && lastId === null) return;
+    const generation = isInitial ? ++bridgeGenerationRef.current : bridgeGenerationRef.current;
+    if (isInitial) { setLoading(true); setLoadingMore(false); setLastId(null); }
     else setLoadingMore(true);
     setError(null);
 
     try {
       const limit = 40;
       const data  = await fetchNotifications(username, limit, isInitial ? null : lastId, settings);
+      if (generation !== bridgeGenerationRef.current) return;
       setHasMore(data.length >= limit);
       if (data.length > 0) {
         setLastId(data[data.length - 1].id);
@@ -226,16 +235,23 @@ export const NotificationList: React.FC<NotificationListProps> = ({ username, se
           setNotifications(data);
           // Mark as read: background will clear the badge on next tick
           try { (chrome as any).storage.local.set({ lastSeenHiveNotifId: data[0].id }); } catch {}
-        } else setNotifications(prev => [...prev, ...data]);
+        } else setNotifications(prev => {
+          // Pages can overlap by a row: ids are past Number.MAX_SAFE_INTEGER, so the
+          // cursor sent as last_id is rounded and may land just above the row it came from.
+          const seen = new Set(prev.map(n => n.id));
+          return [...prev, ...data.filter(n => !seen.has(n.id))];
+        });
       } else if (isInitial) {
         setNotifications([]);
         setHasMore(false);
       }
     } catch {
-      setError('Failed to load notifications');
+      if (generation === bridgeGenerationRef.current) setError('Failed to load notifications');
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
+      if (generation === bridgeGenerationRef.current) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
   }, [username, lastId]);
 

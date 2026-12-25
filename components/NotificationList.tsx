@@ -220,7 +220,7 @@ export const NotificationList: React.FC<NotificationListProps> = ({ username, se
     // its response landed second every notification was listed twice.
     if (!isInitial && lastId === null) return;
     const generation = isInitial ? ++bridgeGenerationRef.current : bridgeGenerationRef.current;
-    if (isInitial) { setLoading(true); setLoadingMore(false); setLastId(null); }
+    if (isInitial) { setLoading(true); setLastId(null); }
     else setLoadingMore(true);
     setError(null);
 
@@ -236,10 +236,12 @@ export const NotificationList: React.FC<NotificationListProps> = ({ username, se
           // Mark as read: background will clear the badge on next tick
           try { (chrome as any).storage.local.set({ lastSeenHiveNotifId: data[0].id }); } catch {}
         } else setNotifications(prev => {
-          // Pages can overlap by a row: ids are past Number.MAX_SAFE_INTEGER, so the
-          // cursor sent as last_id is rounded and may land just above the row it came from.
-          const seen = new Set(prev.map(n => n.id));
-          return [...prev, ...data.filter(n => !seen.has(n.id))];
+          // Defensive: a node may repeat rows across pages. The id alone is not enough,
+          // because a node sending these ids as numbers would have them rounded on parse,
+          // and two different notifications could then share one.
+          const key = (n: HiveNotification) => `${n.id}|${n.type}|${n.url}`;
+          const seen = new Set(prev.map(key));
+          return [...prev, ...data.filter(n => !seen.has(key(n)))];
         });
       } else if (isInitial) {
         setNotifications([]);

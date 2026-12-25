@@ -5,19 +5,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotificationList } from './NotificationList';
 import { AppSettings } from '../types';
 
-/** Real ids are this large, i.e. past Number.MAX_SAFE_INTEGER. */
+/** Nodes send ids this large, as strings. */
 const BASE_ID = 91103174001164298n;
 const PAGE = 40;
 
-/** Raw JSON text, so ids go through the same lossy JSON.parse as in production. */
 const pageJson = (who: string, from: number, count: number) =>
   `[${Array.from({ length: count }, (_, i) => {
     const n = from + i;
     const date = new Date(Date.now() - n * 1000).toISOString().slice(0, 19);
-    return `{"id":${BASE_ID - BigInt(n) * 1000n},"type":"mention","score":50,"date":"${date}","msg":"@${who}-${n} mentioned you","url":"@${who}-${n}/p"}`;
+    return `{"id":"${BASE_ID - BigInt(n) * 1000n}","type":"mention","score":50,"date":"${date}","msg":"@${who}-${n} mentioned you","url":"@${who}-${n}/p"}`;
   }).join(',')}]`;
 
-type Pending = { account: string; lastId?: number; reply: (json: string) => Promise<void> };
+type Pending = { account: string; lastId?: string; reply: (json: string) => Promise<void> };
 
 describe('NotificationList paging', () => {
   let pending: Pending[];
@@ -75,15 +74,34 @@ describe('NotificationList paging', () => {
     expect(pending.map(p => p.lastId)).toEqual([undefined]);
   });
 
-  it('still loads older pages, dropping the row where two pages overlap', async () => {
+  it('still loads older pages, dropping a row the node repeats', async () => {
     await render('alice');
     await pending.shift()!.reply(pageJson('x', 0, PAGE));
     await act(async () => intersect());
     expect(pending).toHaveLength(1);
-    expect(pending[0].lastId).toBe(Number(BASE_ID - BigInt(PAGE - 1) * 1000n));
+    expect(pending[0].lastId).toBe(String(BASE_ID - BigInt(PAGE - 1) * 1000n));
     await pending.shift()!.reply(pageJson('x', PAGE - 1, 10));
     expect(authors()).toHaveLength(PAGE + 9);
     expect(new Set(authors()).size).toBe(PAGE + 9);
+  });
+
+  it('keeps different notifications whose numeric ids round to the same value', async () => {
+    const numeric = (json: string) => json.replace(/"id":"\d+"/g, `"id":${BASE_ID}`);
+    await render('alice');
+    await pending.shift()!.reply(numeric(pageJson('x', 0, PAGE)));
+    await act(async () => intersect());
+    await pending.shift()!.reply(numeric(pageJson('x', PAGE, 4)));
+    expect(new Set(authors()).size).toBe(PAGE + 4);
+  });
+
+  it('can still page after switching account while an older page was loading', async () => {
+    await render('alice');
+    await pending.shift()!.reply(pageJson('alice', 0, PAGE));
+    await act(async () => intersect());
+    await render('bob');
+    await pending.find(p => p.account === 'bob')!.reply(pageJson('bob', 0, PAGE));
+    await act(async () => intersect());
+    expect(pending.filter(p => p.account === 'bob')).toHaveLength(2);
   });
 
   it('ignores a slow response for the previous account', async () => {

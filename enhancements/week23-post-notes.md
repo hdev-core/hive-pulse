@@ -18,4 +18,10 @@ Re-check the claim against the code before publishing: if the readability bands 
 
 ## Judging facts
 
-(fill in on 29 Dec)
+Judged 29 Dec 2026 from `develop` (engine unchanged since week 17). Archived as `contest-results-week22.csv`.
+
+- **Eleven qualifying entries, 400 tier, nothing carried.** Nine tied on 100/100: 44.444 HIVE each, 399.996 in total. @elemprendedor (94/94) and @jeongpd (83/88) are curated, not paid.
+- **@nursejoe linked a community page.** The screenshots (625 words, focus keyword "brain") match one tagged in-window post, so it counts. The tier is 400 with or without it.
+- **No referral declared.** X prize: @nabbas0786, 11 engagements. @itx.wardah had no week 22 entry; the tagged post of 22 Dec was the week 21 entry.
+- **Owner decision, 29 Dec:** every account counts separately in week 22. From week 23 the checks are strict (rules 9 and 10 in the post, step 8 in `AGENTS.md`).
+- Nothing carries into week 23, so `CARRIED_FORWARD` stays 0. Window: 29 Dec 2026 to 5 Jan 2027, 12:00 UTC.

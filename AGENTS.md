@@ -32,6 +32,17 @@ The weekly SEO contest is judged with `scripts/judge-contest.mjs`. Before runnin
 7. **Read `enhancements/week<N>-post-notes.md`** if one exists. It is the single list of
    what that week's post must carry, written while the reasons were fresh.
 
+8. **From week 23, check who is behind each entry BEFORE paying** (owner, 29 Dec 2026: "we need
+   to be more strict with accounts"). For every entrant look at: account creation time and
+   creator, any posts besides the entry (an account under 30 days old needs an introduction post
+   published before the close), outgoing transfers since the last payout (same exchange account
+   AND same memo as another entrant), posting app, and the attached screenshots (same device).
+   A shared trace is a reason to ask, not proof: friends and family share exchange accounts.
+   Ask in a reply to the entry comment, hold that prize for 48 hours, and bring the case to the
+   owner, who decides. Linked accounts count as ONE entrant for the prize tier as well as the
+   split; bot or AI-agent accounts win nothing and do not count towards the tier.
+   **This repository is public: never write suspicions about a named account into it.**
+
 **The weekly post carries the DHF proposal ask, conditionally.** The contest prize money
 comes from Hdev DHF proposal #391, whose budget sets aside 18% for "outreach and growth
 (socials, marketing and contest payouts)". Entrants are entitled to know that, so from week

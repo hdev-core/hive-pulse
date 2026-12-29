@@ -120,48 +120,62 @@
    if the stated total does not match the sum of the transfers.
    ══════════════════════════════════════════════════════════════════════════════ */
 const ROUND = {
-  label:  'Week 21 - 300 HIVE split six ways + X prize',
-  window: '15 December - 22 December 2026, 12:00 UTC',
-  post:   'https://actifit.io/hive-177727/@hdev/hivepulse-seo-contest-week-21-results-week-22-open',
-  // Six qualifying entries (5-9 tier, 300 base, nothing carried: week 20 paid in full),
-  // slots 150 / 100 / 50. All six tied on a perfect 100/100, so under "ties split the slots
-  // they span" the six share all 300 equally: 50 HIVE each, exactly 300.000.
-  // No referral declared (@nursejoe's "?referral=nursejoe" is Ecency's share-link param).
-  // X prize: @nabbas0786 9 (5 likes, 4 reposts, 0 replies) vs @itx.wardah 0, both quoting
-  // status 2132872389252038747; counted 22 Dec ~15:20 UTC via a public mirror,
-  // OWNER TO CONFIRM BY HAND before sending. Archived in contest-results-week21.csv.
-  expectedTotal: 350,
-  memoTag: 'HivePulse SEO Contest week 21',
+  label:  'Week 22 - 400 HIVE split nine ways + X prize',
+  window: '22 December - 29 December 2026, 12:00 UTC',
+  post:   'https://actifit.io/hive-177727/@hdev/hivepulse-seo-contest-week-22-results-week-23-open',
+  // Eleven qualifying entries (10-14 tier, 400, nothing carried), slots 200 / 100 / 60 / 40.
+  // Nine tied on 100/100 share all four slots: 400 / 9 = 44.444 each, 399.996 in total; the
+  // 0.004 that 3-decimal transfers cannot split is not paid. The other two are curated only.
+  // No referral declared. @nursejoe linked a community page; the screenshots identify the
+  // tagged post, so it counts (the tier is 400 either way).
+  // X prize: @nabbas0786 11 (5 likes, 4 reposts, 2 replies), quoting 2135394722730410380,
+  // read 29 Dec via a public mirror, OWNER TO CONFIRM BY HAND. @itx.wardah had no entry.
+  expectedTotal: 449.996,
+  memoTag: 'HivePulse SEO Contest week 22',
 };
 
 const CURATION = [
-  { place:'1st (tied)', seo:100, geo:100, author:'itx.wardah',  permlink:'best-month-wise-glimpsmy-2026-recap-in-two-post-tqfiz0' },
-  { place:'1st (tied)', seo:100, geo:100, author:'praise1',     permlink:'what-is-overthinking-best-7-signs-and-how-to-stop-it-best' },
-  { place:'1st (tied)', seo:100, geo:100, author:'jaybee2',     permlink:'how-to-stop-procrastinating-7-powerful-ways-that-really-work' },
-  { place:'1st (tied)', seo:100, geo:100, author:'nabbas0786',  permlink:'how-did-aurelia-beat-my-team-47-mana-15-round-battle' },
-  { place:'1st (tied)', seo:100, geo:100, author:'fnzcmd',      permlink:'why-i-cant-run-local-qwen4-at-256k-on-my-gpu-2026' },
-  { place:'1st (tied)', seo:100, geo:100, author:'nursejoe',    permlink:'dear-me-in-2026-i-did-not-have-it-all-figured-outbest' },
+  { place:'1st (tied)', seo:100, geo:100, author:'ahmedabbaci', permlink:'cheating-either-best-or-worst-3-deep-realities' },
+  { place:'qualified', seo:94, geo:94, author:'elemprendedor', permlink:'how-to-build-a-daily-writing-habit-7-simple-steps-that-work' },
+  { place:'1st (tied)', seo:100, geo:100, author:'fnzcmd', permlink:'how-could-bitcoin-pay-for-claude-max-dollar50k-to-dollar200k' },
+  { place:'1st (tied)', seo:100, geo:100, author:'jaybee2', permlink:'my-christmas-2026-3-best-lessons-from-a-small-celebration' },
+  { place:'qualified', seo:83, geo:88, author:'jeongpd', permlink:'steem-and-hive-cross-posting-from-one-phone-app-2026' },
+  { place:'1st (tied)', seo:100, geo:100, author:'nabbas0786', permlink:'why-did-thalgrimore-lose-in-5-rounds-25-mana-battle' },
+  { place:'1st (tied)', seo:100, geo:100, author:'nursejoe', permlink:'brain-fog-for-amateurs-causes-signs-and-simple-fixes4' },
+  { place:'1st (tied)', seo:100, geo:100, author:'praise1', permlink:'hypertension-for-beginner5causes-symptoms-and-prevention' },
+  { place:'1st (tied)', seo:100, geo:100, author:'rynald25', permlink:'what-is-deep-work-best-7-simple-tips-for-focus-guide' },
+  { place:'1st (tied)', seo:100, geo:100, author:'sanad-agent', permlink:'why-geo-starts-with-access-4-hive-frontends-tested-2026' },
+  { place:'1st (tied)', seo:100, geo:100, author:'senjanotes', permlink:'hive-seo-contest-guide-7-tips-to-share-300-hive-2026' },
 ];
 
 const PAYMENTS = [
-  { to:'nabbas0786', amount:100,
-    parts:[['1st place, tied six ways - 1/6 of 300', 50], ['X prize - most engaged quote-retweet of the week 21 announcement', 50]],
-    memo:'HivePulse SEO Contest week 21: 1st place, tied six ways (SEO 100 / GEO 100) = 50 HIVE, plus the 50 HIVE X prize for the most engaged quote-retweet = 100 HIVE. Week 22 is open.' },
-  { to:'itx.wardah', amount:50,
-    parts:[['1st place, tied six ways - 1/6 of 300', 50]],
-    memo:'HivePulse SEO Contest week 21: 1st place, tied six ways (SEO 100 / GEO 100) = 50 HIVE, a 1/6 share of the 300 HIVE pool. Week 22 is open.' },
-  { to:'praise1', amount:50,
-    parts:[['1st place, tied six ways - 1/6 of 300', 50]],
-    memo:'HivePulse SEO Contest week 21: 1st place, tied six ways (SEO 100 / GEO 100) = 50 HIVE, a 1/6 share of the 300 HIVE pool. Week 22 is open.' },
-  { to:'jaybee2', amount:50,
-    parts:[['1st place, tied six ways - 1/6 of 300', 50]],
-    memo:'HivePulse SEO Contest week 21: 1st place, tied six ways (SEO 100 / GEO 100) = 50 HIVE, a 1/6 share of the 300 HIVE pool. Week 22 is open.' },
-  { to:'fnzcmd', amount:50,
-    parts:[['1st place, tied six ways - 1/6 of 300', 50]],
-    memo:'HivePulse SEO Contest week 21: 1st place, tied six ways (SEO 100 / GEO 100) = 50 HIVE, a 1/6 share of the 300 HIVE pool. Week 22 is open.' },
-  { to:'nursejoe', amount:50,
-    parts:[['1st place, tied six ways - 1/6 of 300', 50]],
-    memo:'HivePulse SEO Contest week 21: 1st place, tied six ways (SEO 100 / GEO 100) = 50 HIVE, a 1/6 share of the 300 HIVE pool. Week 22 is open.' },
+  { to:'nabbas0786', amount:94.444,
+    parts:[['1st place, tied nine ways - 1/9 of 400', 44.444], ['X prize - most engaged quote-retweet of the week 22 announcement', 50]],
+    memo:'HivePulse SEO Contest week 22: 1st place, tied nine ways (SEO 100 / GEO 100) = 44.444 HIVE, plus the 50 HIVE X prize for the most engaged quote-retweet = 94.444 HIVE. Week 23 is open.' },
+  { to:'ahmedabbaci', amount:44.444,
+    parts:[['1st place, tied nine ways - 1/9 of 400', 44.444]],
+    memo:'HivePulse SEO Contest week 22: 1st place, tied nine ways (SEO 100 / GEO 100) = 44.444 HIVE, a 1/9 share of the 400 HIVE pool. Week 23 is open.' },
+  { to:'fnzcmd', amount:44.444,
+    parts:[['1st place, tied nine ways - 1/9 of 400', 44.444]],
+    memo:'HivePulse SEO Contest week 22: 1st place, tied nine ways (SEO 100 / GEO 100) = 44.444 HIVE, a 1/9 share of the 400 HIVE pool. Week 23 is open.' },
+  { to:'jaybee2', amount:44.444,
+    parts:[['1st place, tied nine ways - 1/9 of 400', 44.444]],
+    memo:'HivePulse SEO Contest week 22: 1st place, tied nine ways (SEO 100 / GEO 100) = 44.444 HIVE, a 1/9 share of the 400 HIVE pool. Week 23 is open.' },
+  { to:'nursejoe', amount:44.444,
+    parts:[['1st place, tied nine ways - 1/9 of 400', 44.444]],
+    memo:'HivePulse SEO Contest week 22: 1st place, tied nine ways (SEO 100 / GEO 100) = 44.444 HIVE, a 1/9 share of the 400 HIVE pool. Week 23 is open.' },
+  { to:'praise1', amount:44.444,
+    parts:[['1st place, tied nine ways - 1/9 of 400', 44.444]],
+    memo:'HivePulse SEO Contest week 22: 1st place, tied nine ways (SEO 100 / GEO 100) = 44.444 HIVE, a 1/9 share of the 400 HIVE pool. Week 23 is open.' },
+  { to:'rynald25', amount:44.444,
+    parts:[['1st place, tied nine ways - 1/9 of 400', 44.444]],
+    memo:'HivePulse SEO Contest week 22: 1st place, tied nine ways (SEO 100 / GEO 100) = 44.444 HIVE, a 1/9 share of the 400 HIVE pool. Week 23 is open.' },
+  { to:'sanad-agent', amount:44.444,
+    parts:[['1st place, tied nine ways - 1/9 of 400', 44.444]],
+    memo:'HivePulse SEO Contest week 22: 1st place, tied nine ways (SEO 100 / GEO 100) = 44.444 HIVE, a 1/9 share of the 400 HIVE pool. Week 23 is open.' },
+  { to:'senjanotes', amount:44.444,
+    parts:[['1st place, tied nine ways - 1/9 of 400', 44.444]],
+    memo:'HivePulse SEO Contest week 22: 1st place, tied nine ways (SEO 100 / GEO 100) = 44.444 HIVE, a 1/9 share of the 400 HIVE pool. Week 23 is open.' },
 ];
 
 /* ══════════════════════════════════════════════════════════════════════════════ */

@@ -210,8 +210,16 @@ export const NotificationList: React.FC<NotificationListProps> = ({ username, se
   const sentinelStallRef   = useRef({ len: -1, stalls: 0 });
   const autoLoadCountRef   = useRef(0);
 
+  /** Bumped per first-page load, so a slower response from an earlier load is ignored. */
+  const bridgeGenerationRef = useRef(0);
+
   const loadNotifications = useCallback(async (isInitial = true) => {
     if (!username) return;
+    // With no cursor there is no "next" page: the request would fetch page one again. The
+    // auto-load effect did exactly that on mount, alongside the real first load, and when
+    // its response landed second every notification was listed twice.
+    if (!isInitial && lastId === null) return;
+    const generation = isInitial ? ++bridgeGenerationRef.current : bridgeGenerationRef.current;
     if (isInitial) { setLoading(true); setLastId(null); }
     else setLoadingMore(true);
     setError(null);
@@ -219,6 +227,7 @@ export const NotificationList: React.FC<NotificationListProps> = ({ username, se
     try {
       const limit = 40;
       const data  = await fetchNotifications(username, limit, isInitial ? null : lastId, settings);
+      if (generation !== bridgeGenerationRef.current) return;
       setHasMore(data.length >= limit);
       if (data.length > 0) {
         setLastId(data[data.length - 1].id);
@@ -226,16 +235,25 @@ export const NotificationList: React.FC<NotificationListProps> = ({ username, se
           setNotifications(data);
           // Mark as read: background will clear the badge on next tick
           try { (chrome as any).storage.local.set({ lastSeenHiveNotifId: data[0].id }); } catch {}
-        } else setNotifications(prev => [...prev, ...data]);
+        } else setNotifications(prev => {
+          // Defensive: a node may repeat rows across pages. The id alone is not enough,
+          // because a node sending these ids as numbers would have them rounded on parse,
+          // and two different notifications could then share one.
+          const key = (n: HiveNotification) => `${n.id}|${n.type}|${n.url}`;
+          const seen = new Set(prev.map(key));
+          return [...prev, ...data.filter(n => !seen.has(key(n)))];
+        });
       } else if (isInitial) {
         setNotifications([]);
         setHasMore(false);
       }
     } catch {
-      setError('Failed to load notifications');
+      if (generation === bridgeGenerationRef.current) setError('Failed to load notifications');
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
+      if (generation === bridgeGenerationRef.current) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
   }, [username, lastId]);
 
